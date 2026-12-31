@@ -33,7 +33,7 @@
 | T10 | `pr-gate.yml` 在 `compileall` 后、`pytest` 前插入 3 个 step：ruff / mypy / pip-audit(gate) | YAML 可解析；3 个 step 存在且无 `continue-on-error`（TC-7） | T3,T6,T7 | [x] |
 | T11 | 同步 `pr-gate.yml` 中 3 处过时的"待确认 Q1/Q2/Q6"注释 | `grep 待确认` 仅剩 Q7 相关或 0 命中 | T10 | [x] |
 | T12 | 本地复跑默认门禁 | `pytest -q` → `56 passed, 2 deselected`，覆盖率 100%（TC-8） | T6,T10 | [x] |
-| T13 | 推送并验证 CI | `quality-gate` 全 step success（TC-10） | T12 | [ ] |
+| T13 | 推送并验证 CI | `quality-gate` 全 step success（TC-10） | T12 | [x] |
 | T14 | 落 6 份 SDD 文档并回填提交号 | 本目录 spec/design/tasks/test-plan/release/checklist 齐全 | — | [x] |
 
 ## 提交拆分（一提交一主题）

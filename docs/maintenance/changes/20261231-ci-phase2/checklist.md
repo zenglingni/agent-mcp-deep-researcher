@@ -26,7 +26,7 @@
 | AC-7 | 3 个新 step 存在且无实际 continue-on-error | **通过** | `yaml OK`；steps 含 ruff/mypy/pip-audit；`continue-on-error` 仅第 5 行注释 |
 | AC-8 | 单测与覆盖率无回归 | **通过** | `62 passed, 2 deselected`，覆盖率 100%，收集数 64 ≥ 58 |
 | AC-9 | dev 依赖版本与 `.venv` 一致 | **通过** | `ruff 0.17.8` / `mypy 2.5.0` / `pip-audit 2.10.1` 实测 |
-| AC-10 | CI 实跑全绿 | 未验证 | 待推送后回填 |
+| AC-10 | CI 实跑全绿 | **通过** | run `52982154317`：`quality-gate` success，ruff/mypy/pip-audit 三步均 success |
 
 ## 3. 门禁能力覆盖（对应用户规则 4）
 
@@ -51,7 +51,8 @@
 | TC-6 pip-audit 基线 | **通过** | 1 条 medium，0 高危 |
 | TC-7 workflow 静态校验 | **通过** | `yaml OK`，3 step 就位 |
 | TC-8 单测回归 | **通过** | `62 passed, 2 deselected`，覆盖率 100% |
-| TC-10 CI 实跑 | 未验证 | 待推送 |
+| TC-10 CI 实跑 | **通过** | run `52982154317` 全绿 |
+| TC-12 提交拆分 | **通过** | 5 个提交主题互不混装 |
 | TC-11 口径未变 | **通过** | `pytest.ini` / `.coveragerc` 零 diff |
 
 ## 5. 剩余风险

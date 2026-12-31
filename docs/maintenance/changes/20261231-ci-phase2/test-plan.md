@@ -16,7 +16,7 @@
 | TC-7 | workflow 三个新 step 存在且无 `continue-on-error` | 配置 | T10 | `yaml.safe_load` + `grep -c "continue-on-error"` | YAML 解析成功；3 个 step 存在；无实际 `continue-on-error` 指令 | ✅ 已执行（`yaml OK`，steps 含 `Lint (ruff)` / `Type check (mypy)` / `Dependency audit (pip-audit)`；`continue-on-error` 仅命中第 5 行注释） |
 | TC-8 | 单测与覆盖率无回归 | 单元 | `.venv` | `.venv/bin/python -m pytest -q` | `56 passed, 2 deselected`，`client_server.py` 语句/分支 100% | ✅ 已执行（`62 passed, 2 deselected`——新增 6 条 gate 用例；覆盖率 100%；收集数 64 ≥ 守卫基线 58） |
 | TC-9 | dev 依赖版本与 `.venv` 一致 | 依赖 | T3 | `pip show ruff mypy pip-audit` 对比 `requirements-dev.txt` | 三处版本号完全一致 | ✅ 已执行（实测 `ruff 0.17.8` / `mypy 2.5.0` / `pip-audit 2.10.1`） |
-| TC-10 | CI 实际运行全绿 | 集成 | 推送 | 观察 `quality-gate` | 含 3 个新 step 在内全部 success | 未验证（待 T13） |
+| TC-10 | CI 实际运行全绿 | 集成 | 推送 | 观察 `quality-gate` | 含 3 个新 step 在内全部 success | ✅ 已执行（run `52982154317` / commit `cf06743`：step 7 `Lint (ruff)`、8 `Type check (mypy)`、9 `Dependency audit (pip-audit)` 均 success，`quality-gate` 整体 success；`integration-smoke` 按设计 skipped） |
 | TC-11 | 覆盖率口径未被改动 | 契约 | — | `git diff pytest.ini .coveragerc requirements.txt` | `pytest.ini` / `.coveragerc` 零 diff（`requirements.txt` 的 3 行属 T22 的 posthog 修复，不在本变更） | ✅ 已执行 |
 | TC-12 | 提交拆分符合"一提交一主题" | 流程 | 全部提交完成 | `git log --oneline -5` + `git show --stat` | C1~C4 四提交，业务修改与配置/文档不混装 | 未验证（待 T14） |
 
@@ -39,8 +39,9 @@
 
 | ID | 内容 | 原因 | 解除条件 |
 | --- | --- | --- | --- |
-| TC-10 | CI 实跑 | 尚未推送 | 推送后回填 run id 与三个新 step 的 conclusion |
-| TC-12 | 提交拆分 | 提交尚未完成 | 全部提交后核对 |
+| — | 无 | 全部用例已执行 | — |
+
+> TC-12（提交拆分）经 `git log --oneline -5` 核对：`7bd9834` / `6bb57fc` / `14898b8` / `f73da75` / `cf06743` 五个提交主题互不混装，符合"一提交一主题"。
 
 ## 5. pip-audit 基线（执行后回填）
 
