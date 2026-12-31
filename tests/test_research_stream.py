@@ -329,3 +329,60 @@ def test_should_bind_model_tools_and_inject_gathered_info_into_report_prompt(mon
     assert sink["tools"] == []
     assert model.prompts, "报告提示词未被生成"
     assert tool_url in model.prompts[-1]
+
+
+# ------------------------------------------------- M-1：覆盖率工具不计的推导式分支
+
+
+def test_should_flatten_mixed_block_list() -> None:
+    """_content_to_text：内容块列表混入非 dict 项时应逐项转文本，不抛异常。"""
+    # Arrange
+    blocks = [{"type": "text", "text": "A"}, "raw", 42]
+
+    # Act
+    text = client_server._content_to_text(blocks)
+
+    # Assert
+    assert text == "A\nraw\n42"
+
+
+def test_should_treat_block_without_text_key_as_empty() -> None:
+    """_content_to_text：内容块缺 text 键时按空串处理，不抛 KeyError。"""
+    # Arrange
+    blocks = [{"type": "image"}]
+
+    # Act
+    text = client_server._content_to_text(blocks)
+
+    # Assert
+    assert text == ""
+
+
+class _BareToolMsg:
+    """只有 type、没有 content 属性的消息替身（模拟不完整的 MCP 消息）。"""
+
+    type = "tool"
+
+
+def test_should_skip_tool_message_without_content_attribute(monkeypatch) -> None:
+    """缺 content 属性的消息应被跳过，不影响其他工具来源的收集。"""
+    # Arrange
+    messages = [_BareToolMsg(), _Msg("https://example.com/ok", "tool")]
+
+    # Act
+    _body, meta = _split_meta(_post_case(monkeypatch, messages=messages))
+
+    # Assert
+    assert [s["url"] for s in meta["sources"]] == ["https://example.com/ok"]
+
+
+def test_should_skip_tool_message_with_empty_content(monkeypatch) -> None:
+    """content 为空串的 tool 消息应被跳过，不得把空串拼进收集结果。"""
+    # Arrange
+    messages = [_Msg("", "tool"), _Msg("https://example.com/ok", "tool")]
+
+    # Act
+    _body, meta = _split_meta(_post_case(monkeypatch, messages=messages))
+
+    # Assert
+    assert [s["url"] for s in meta["sources"]] == ["https://example.com/ok"]
