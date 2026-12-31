@@ -75,6 +75,10 @@ async def web_search(query: str, num_results: int = 5) -> str:
     # Run the agent
     result = await agent.run(max_steps=10)
 
+    # browser-use 的 run() 返回 AgentHistoryList，需取最终文本，否则后续 json.loads 无法解析
+    if hasattr(result, "final_result"):
+        result = result.final_result()
+
     print(f"Search results for '{query}': \n\n{result}\n\n")
 
     try:
@@ -93,6 +97,9 @@ async def web_search(query: str, num_results: int = 5) -> str:
             )
 
         # Format the results as a string
+        if not search_results:
+            # 模型未返回纯 JSON 数组时（如前置了说明文字），直接回传原始文本，避免检索结果被丢弃
+            return str(result)
         return "\n\n---\n\n".join(str(result) for result in search_results)
     except Exception as e:
         return f"Error parsing search results: {str(e)}\n\nRaw result: {result}"
@@ -125,6 +132,10 @@ async def browse_url(url: str) -> str:
 
     # Run the agent
     result = await agent.run(max_steps=10)
+
+    # 同上：统一取最终文本，避免把 AgentHistoryList 对象直接返回给 MCP 层
+    if hasattr(result, "final_result"):
+        result = result.final_result()
 
     print(f"Content extracted from URL '{url}': \n\n{result}\n\n")
 

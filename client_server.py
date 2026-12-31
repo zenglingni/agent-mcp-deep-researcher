@@ -46,6 +46,23 @@ class ResearchResponse(BaseModel):
 from fastapi.responses import StreamingResponse
 import json # Add this import for json.dumps
 
+
+def _content_to_text(content) -> str:
+    """把工具消息的 content 统一成字符串。
+
+    MCP 工具经 langchain 适配后，content 可能是 str，也可能是内容块列表
+    （如 [{"type": "text", "text": "..."}]），层叠 join 时需要先拍平。
+    """
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(
+            block.get("text", "") if isinstance(block, dict) else str(block)
+            for block in content
+        )
+    return str(content)
+
+
 @app.post("/research") # Removed response_model for StreamingResponse
 async def research(request: ResearchRequest):
     """
@@ -103,7 +120,13 @@ async def research(request: ResearchRequest):
             print(f"Agent response for information gathering: {agent_response_data}")
 
             # Extract gathered information
-            gathered_information_text = "\n".join([msg.content for msg in agent_response_data.get('messages', []) if hasattr(msg, 'content') and msg.content and msg.type == 'tool'])
+            # MCP 工具返回的 content 可能是 str，也可能是内容块列表（如 [{"type": "text", "text": "..."}]），
+            # 直接 join 会抛 "sequence item 0: expected str instance, list found"，此处统一转为文本。
+            gathered_information_text = "\n".join(
+                _content_to_text(msg.content)
+                for msg in agent_response_data.get('messages', [])
+                if hasattr(msg, 'content') and msg.content and msg.type == 'tool'
+            )
             if not gathered_information_text:
                 gathered_information_text = "No information was gathered by the agent."
             print(f"Gathered information: {gathered_information_text}")
