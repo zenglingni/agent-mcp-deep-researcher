@@ -9,3 +9,11 @@
 pytest==8.3.4
 pytest-cov==7.1.0
 httpx==0.29.0
+
+# SDD-2027-004：静态检查与依赖审计（Q4 已授权）
+# 版本取自 .venv 实测值（ruff 0.17.8 / mypy 2.5.0 / pip-audit 2.10.1），非臆造。
+# 注意：pip-audit 2.10.1 无 severity 阈值参数（-s 是漏洞数据源），
+#       "仅高危阻断"由 .github/scripts/pip_audit_gate.py + allowlist 实现。
+ruff==0.17.8
+mypy==2.5.0
+pip-audit==2.10.1

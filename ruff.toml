@@ -1,0 +1,20 @@
+# ruff.toml — SDD-2027-004 静态检查口径
+#
+# 为什么不是默认全量规则：
+#   存量代码 `ruff check .`（默认规则集）实测 351 errors（BLE001 122、RUF010 64、I001 17…），
+#   一次清零等于大规模重构，违反"存量系统只改该改的"（AGENTS.md §1）。因此本轮只启用
+#   信号密度最高、误报最低的两类：
+#     F  —— pyflakes：未定义名、未使用导入/变量、重复定义（直接关联运行期故障）
+#     E9 —— 语法级错误
+#   样式类（E501/I001/UP…）与复杂度类（BLE/SIM/TRY…）留待独立变更评估。
+#
+# target-version 对齐镜像与 CI 使用的 Python 3.11（见 ci-phase1 spec Q3 结论）。
+
+target-version = "py311"
+
+# browser_use/ 是 vendored 第三方代码（无 LICENSE、无 version 声明），
+# 已在 .coveragerc 中豁免覆盖率，此处同样不参与静态检查。
+extend-exclude = ["browser_use"]
+
+[lint]
+select = ["F", "E9"]
