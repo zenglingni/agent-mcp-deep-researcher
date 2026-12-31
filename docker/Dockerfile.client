@@ -8,9 +8,9 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy application code
+# 密钥不入镜像：不再 COPY .env，改由 docker compose 的 env_file 注入（SDD-2027-002）
 COPY client_server.py .
 COPY graph.py .
-COPY .env .
 
 # Expose port
 EXPOSE 8080

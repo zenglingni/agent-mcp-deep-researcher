@@ -1,0 +1,25 @@
+# docker/Dockerfile.research
+#
+# SDD-2027-002：替代已删除的 Dockerfile.browser。
+# 原 Dockerfile.browser 执行 `COPY browser_server.py .`，但该文件在仓库中不存在，构建必然失败；
+# 仓库真实的 MCP 服务是 research_server.py（暴露 8 个工具）。
+#
+# 密钥不入镜像：不 COPY .env，由 docker compose 的 env_file 注入。
+
+FROM python:3.11-slim
+
+WORKDIR /app
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# research_server.py 依赖以下本地模块与 vendored 包，必须一并复制，否则启动即 ImportError
+COPY research_server.py .
+COPY read_link.py .
+COPY search_api.py .
+COPY translate_api.py .
+COPY browser_use/ ./browser_use/
+
+EXPOSE 8000
+
+CMD ["python", "research_server.py"]

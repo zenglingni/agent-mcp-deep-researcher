@@ -1,32 +1,24 @@
 # docker-compose.yml
-version: '3'
+#
+# SDD-2027-002 改造要点：
+#   1. 原 browser-server 的构建必然失败（Dockerfile.browser 执行 `COPY browser_server.py .`，
+#      而该文件在仓库中不存在）；改为 research-server，用 docker/Dockerfile.research
+#      运行仓库真实的 MCP 服务 research_server.py
+#   2. 删除 report-server：REPORT_SERVER_URL 在业务代码中零引用，属无用编排
+#   3. 各服务改用 env_file 注入配置，不再把宿主 .env 挂进容器；配合 Dockerfile 移除
+#      `COPY .env`，密钥不再进入镜像层
+#
+# 前置：cp .env.example .env 并填写真实值（.env 已被 .gitignore 忽略）
 
 services:
-  browser-server:
+  research-server:
     build:
       context: .
-      dockerfile: docker/Dockerfile.browser
+      dockerfile: docker/Dockerfile.research
     ports:
       - "8000:8000"
-    environment:
-      - OPENAI_API_KEY=${OPENAI_API_KEY}
-      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4o}
-    volumes:
-      - ./browser_server.py:/app/browser_server.py
-      - ./.env:/app/.env
-
-  report-server:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.report
-    ports:
-      - "8001:8001"
-    environment:
-      - OPENAI_API_KEY=${OPENAI_API_KEY}
-      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4o}
-    volumes:
-      - ./report_server.py:/app/report_server.py
-      - ./.env:/app/.env
+    env_file:
+      - .env
 
   client-server:
     build:
@@ -35,17 +27,13 @@ services:
     ports:
       - "8080:8080"
     environment:
-      - OPENAI_API_KEY=${OPENAI_API_KEY}
-      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4o}
-      - BROWSER_SERVER_URL=http://browser-server:8000/sse
-      - REPORT_SERVER_URL=http://report-server:8001/sse
+      # environment 优先级高于 env_file：容器内用服务名访问 MCP，
+      # 宿主 .env 里的 localhost:8000 不会被带入容器
+      - BROWSER_SERVER_URL=http://research-server:8000/sse
+    env_file:
+      - .env
     depends_on:
-      - browser-server
-      - report-server
-    volumes:
-      - ./client_server.py:/app/client_server.py
-      - ./graph.py:/app/graph.py
-      - ./.env:/app/.env
+      - research-server
 
   streamlit:
     build:
@@ -54,11 +42,8 @@ services:
     ports:
       - "8501:8501"
     environment:
-      - OPENAI_API_KEY=${OPENAI_API_KEY}
-      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4o}
       - API_URL=http://client-server:8080
+    env_file:
+      - .env
     depends_on:
       - client-server
-    volumes:
-      - ./streamlit_app.py:/app/streamlit_app.py
-      - ./.env:/app/.env
