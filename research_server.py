@@ -65,7 +65,13 @@ async def web_search(query: str, num_results: int = 5) -> str:
     print(f"Using `web_search` tool Searching for '{query}'...")
 
     agent = Agent(
-        task=f"Search for information about '{query}'. Find {num_results} high-quality sources. For each source, extract the title, URL, and relevant content. Return the results as a JSON array with 'title', 'url', 'content', and 'source' fields.",
+        task=(
+            f"Search for information about '{query}'. Find {num_results} high-quality sources. "
+            "For each source, extract the title, URL, and relevant content. "
+            "Return the results as a JSON array with 'title', 'url', 'content', and 'source' fields. "
+            "IMPORTANT: Google is unreachable in this environment. Use Baidu (https://www.baidu.com) "
+            "as the search engine directly; do not attempt google.com and do not retry a failed engine more than once."
+        ),
         llm=llm,
         # browser_session=browser_session,
     )
