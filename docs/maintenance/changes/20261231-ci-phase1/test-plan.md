@@ -16,7 +16,7 @@
 | CI-T10 | 集成任务手动触发 | 集成 | secrets/vars 配置（Q7） | `workflow_dispatch` | 2 passed 或明确失败原因 | **未验证** |
 | CI-T11 | compose 静态校验 | 配置 | Docker CLI（不需 daemon） | `docker compose config -q` | exit 0，服务数为 3 | ✅ 已执行（`compose config OK`） |
 | CI-T12 | 镜像内无 `.env` | 安全 | 仓库 | `grep -rn "COPY .env" docker/` | 仅注释命中，无实际指令 | ✅ 已执行 |
-| CI-T13 | 实际构建与启动 | 集成 | Docker daemon | `docker compose up --build` | 三服务健康、`/openapi.json` 200 | **未验证**（daemon 未运行） |
+| CI-T13 | 实际构建与启动 | 集成 | Docker daemon + ≥15GB 磁盘 | `docker compose build` / `up -d` | 三镜像构建成功、容器健康 | **部分通过**：构建 exit 0（3 × 3.98GB）；启动未验证——磁盘耗尽（99%，剩 126MB），daemon 报 `read-only file system` |
 | CI-T14 | 默认门禁无回归（改 Docker 后复跑） | 单元 | `.venv` | `pytest -q` | 56 passed, 2 deselected | ✅ 已执行 |
 
 ## 2. 无法自动化、必须手工的验证

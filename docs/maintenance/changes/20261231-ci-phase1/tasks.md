@@ -25,8 +25,10 @@
 | T19 | 各服务改 `env_file: .env`，移除 `.env` volume | compose 中不存在 `./.env:/app/.env` | T18 | [x] |
 | T20 | 新增 `.dockerignore` | 含 `.env`、`.git/`、`tests/`、`docs/` | — | [x] |
 | T21 | 删除 `Dockerfile.browser` / `Dockerfile.report` | 文件已不存在，且全仓无引用 | T18 | [x] |
-| T22 | 实际镜像构建与容器启动 | `docker compose up --build` 三服务健康 | Docker daemon | [ ] |
+| T22 | 实际镜像构建与容器启动 | 构建：3 镜像全部成功（各 3.98GB）；启动：未验证 | Docker daemon + ≥15GB 磁盘 | [~] |
 
-> T22 为**未验证**项：镜像构建与容器启动尚在本地进行中（Docker daemon 已启动）。
+> T22 为**部分完成**：`docker compose build` 实测 exit 0，产出 `research-server` / `client-server` / `streamlit`
+> 三个 3.98GB 镜像；容器启动被**磁盘耗尽**阻塞（宿主仅剩 126MB，daemon 报 `write ...: read-only file system`），
+> 解除条件＝清理磁盘后执行 `docker compose up -d`。
 > T15 已于 2026-12-31 通过：push `5445ae8` 触发 run `52976670415`，`quality-gate` 的 8 个业务步骤全部
 > `success`（21:53:16 → 21:56:24，约 3 分 08 秒），`integration-smoke` 按设计 `skipped`（非 `workflow_dispatch`）。

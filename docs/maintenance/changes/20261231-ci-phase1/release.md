@@ -20,6 +20,7 @@
 | 分支保护 | 建议要求 `pr-gate / quality-gate` 必须通过 | 需仓库管理员操作（**非本次可执行**） |
 | compose 服务定义 | `browser-server` → `research-server`；删除 `report-server`；各服务改 `env_file` 注入 | 任何引用旧服务名（`browser-server`/`report-server`）的外部脚本需同步；本地 `run_all.sh` 不受影响 |
 | 镜像内容 | 4 个 Dockerfile 不再 `COPY .env` | 部署前必须 `cp .env.example .env` 并填写，否则容器内配置缺失 |
+| 构建资源 | 3 个镜像各约 3.98GB，合计需求 ≥15GB 可用磁盘 | 磁盘不足时 daemon 会以 `read-only file system` 报错（本次实测宿主剩 126MB 时触发），属环境问题而非代码问题 |
 
 ## 3. 部署步骤
 

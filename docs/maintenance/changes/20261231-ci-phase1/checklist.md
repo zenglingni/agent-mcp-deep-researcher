@@ -26,7 +26,7 @@
 | 全量单元测试 | ✅ 已配置 | `pytest -q`（56 条） |
 | 覆盖率统计 | ✅ 已配置 | addopts + 显式 `--fail-under=95` |
 | 第三方漏洞扫描 | ⏸ 阻塞 | 需 pip-audit / Dependabot（Q4） |
-| 制品构建验证 | 🟡 已修链路 | 2026-12-31 授权执行 SDD-2027-002：删除 `COPY .env`、新增 `Dockerfile.research`、compose 改为 research-server 并移除 report-server、新增 `.dockerignore`；`docker compose config -q` 通过。**实际构建与启动未验证（daemon 未运行）** |
+| 制品构建验证 | 🟡 构建通过、启动未验证 | 2026-12-31 实测 `docker compose build` exit 0，产出 3 个 3.98GB 镜像；容器启动被磁盘耗尽阻塞（宿主剩 126MB，daemon 报 `read-only file system`），解除条件＝清理磁盘后 `docker compose up -d` |
 
 ## 4. 覆盖率三重策略
 
