@@ -188,3 +188,15 @@ def test_should_return_only_url_strings_when_html_injected() -> None:
     # Assert
     assert urls == ["https://example.com/a", "https://example.com/b"]
     assert all("<" not in url and ">" not in url for url in urls)
+
+
+def test_should_skip_url_when_host_is_missing() -> None:
+    """U-20：缺少主机名的伪 URL（如 http://、https:///path）应被丢弃，不进入 sources。"""
+    # Arrange
+    text = "http:// 与 https:///path 以及 https://example.com/ok"
+
+    # Act
+    urls = _urls(text)
+
+    # Assert
+    assert urls == ["https://example.com/ok"]

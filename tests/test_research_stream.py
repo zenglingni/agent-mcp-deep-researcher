@@ -243,3 +243,16 @@ def test_should_keep_sources_subset_of_tool_output(monkeypatch) -> None:
     collected = {s["url"] for s in meta["sources"]}
     assert collected == tool_urls
     assert collected.issubset(tool_urls)
+
+
+def test_should_tolerate_scalar_tool_content_without_crashing(monkeypatch) -> None:
+    """R-09：tool 消息 content 为非 str/非 list（如数字）时不应崩溃，且不产出 sources。"""
+    # Arrange
+    messages = [_Msg(12345, "tool")]
+
+    # Act
+    _body, meta = _split_meta(_post_case(monkeypatch, messages=messages))
+
+    # Assert
+    assert meta["report_complete"] is True
+    assert meta["sources"] == []
