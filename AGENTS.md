@@ -154,12 +154,21 @@ docs/maintenance/
 
 # 仅看收集情况（确认用例是否被真正收集，避免"空跑即通过"）
 .venv/bin/python -m pytest --collect-only -q
-
-# 集成用例（需外部服务与凭据；--no-cov 是必须的，否则 0 覆盖率会触发 fail-under）
-.venv/bin/python -m pytest -q -m integration --no-cov
 ```
 
 > `pytest --collect-only` 输出 "no tests collected" 时**不得视为通过**，那说明用例没被收集到。
+
+**尚未生效的门禁：集成用例（2026-12-31 取证，不得计入"已通过"）**
+
+```bash
+# --no-cov 是必须的，否则 0 覆盖率会触发 fail-under 直接失败
+.venv/bin/python -m pytest -q -m integration --no-cov
+```
+
+- 现状：`tests/` 下 **0 条** `integration` 标记用例；上述命令实测输出 `43 deselected`、**exit=5**（no tests collected）。
+- 判定：该命令**不构成任何保护**，且 **exit=5 必须判为失败**，不得当作"通过"写进任何验收结论。
+- 用例清单：见 [test-plan.md](docs/maintenance/changes/20261231-fix-sources/test-plan.md) §2.4 的 INT-01~INT-09。
+- 过渡要求：在至少 1 条真实集成用例落地前，发布前必须人工执行 test-plan §10 的真实端到端步骤，并把结果留档到 `test-report.md`。
 
 **覆盖率门禁（硬性，配置在 `pytest.ini` + `.coveragerc`）**
 
@@ -183,7 +192,7 @@ docs/maintenance/
 
 - 禁止用 `# pragma: no cover` 掩盖**业务分支**；豁免只能走 `.coveragerc` 并附理由
 - 禁止为过阈值而删除断言、把精确断言放宽为 `in`、改成"不抛异常即通过"、或把用例标 `skip`
-- 覆盖率达标不能替代集成验证：真实链路的保护由 `pytest -m integration` 独立承担
+- 覆盖率达标不能替代集成验证：真实链路的保护本应由 `pytest -m integration` 承担，但该门禁**当前为空**（0 条用例，实测 `43 deselected`、exit=5）。在 INT-01~09 落地前，任何"已有集成保护"的表述都不成立
 
 ---
 

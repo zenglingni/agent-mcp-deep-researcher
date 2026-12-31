@@ -247,8 +247,8 @@
 # 阶段 3：单测 + 覆盖率
 .venv/bin/python -m pytest -q --cov=. --cov-report=term-missing --cov-report=xml
 
-# 阶段 4：集成（仅测试环境，需凭据；当前无用例）
-.venv/bin/python -m pytest -q -m integration
+# 阶段 4：集成（仅测试环境，需凭据；当前 0 条用例 → 实测 43 deselected、exit=5，非"通过"）
+.venv/bin/python -m pytest -q -m integration --no-cov
 ```
 
 ### 5.3 覆盖率要求
