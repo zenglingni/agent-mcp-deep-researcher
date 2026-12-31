@@ -1,0 +1,26 @@
+# 覆盖率口径（2026-12-31 确立）
+#
+# 测量范围只含 client_server.py —— 其余模块（research_server / streamlit_app /
+# search_api / translate_api / read_link）尚未有测试，若一并计入会把总覆盖率
+# 拉成"看起来很低"的噪音，反而诱导用假测试刷数字。
+#
+# 阈值 95% 写在 pytest.ini 的 --cov-fail-under，与本文档配套使用。
+
+[run]
+branch = True
+omit =
+    # vendored 第三方代码：无 version、无 License，不归本项目维护
+    browser_use/*
+    # 历史死代码：client_server.py:34 有 research_graph = make_graph()，
+    # 但全仓再无非 import 之外的使用，端点走 create_react_agent 直连，不经过此图
+    graph.py
+    tests/*
+    .venv/*
+
+[report]
+# 允许豁免的三类：显式标记、进程启动入口、未实现占位
+# 注意：不得用 pragma: no cover 掩盖业务分支（AGENTS.md §4 反作弊条款）
+exclude_lines =
+    pragma: no cover
+    if __name__ == .__main__.:
+    raise NotImplementedError
