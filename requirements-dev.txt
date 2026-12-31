@@ -1,0 +1,11 @@
+# SDD-2027-003：测试与 CI 专用依赖
+#
+# 为什么单独成文件：requirements.txt 是运行时依赖，当前无版本锁定且禁止随手改动（AGENTS.md §2.2）；
+# pytest / pytest-cov / httpx 实际已装在 .venv 里，但从未写入任何依赖文件，导致干净环境装完
+# requirements.txt 后无法执行测试（见 spec.md 风险 R4）。
+#
+# 版本号取自 .venv 实测值（pytest 8.3.4 / pytest-cov 7.1.0 / httpx 0.29.0），非臆造。
+
+pytest==8.3.4
+pytest-cov==7.1.0
+httpx==0.29.0

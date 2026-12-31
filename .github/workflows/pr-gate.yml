@@ -1,0 +1,113 @@
+# SDD-2027-001：PR 门禁流水线（Phase 1 最小可行版）
+#
+# 设计原则：
+#   1. 零新增运行时依赖：requirements.txt 不动，测试依赖单列 requirements-dev.txt
+#   2. 阻塞项必须显式标红；禁止用 continue-on-error 静默吞掉失败
+#   3. 覆盖率沿用 pytest.ini 的 --cov=client_server --cov-fail-under=95，不在此处改口径
+#
+# 平台假设：GitHub Actions（远端为 github.com:zenglingni/agent-mcp-deep-researcher.git）。
+# 若最终选用其他平台，本文件需整体重写 —— 见 docs/maintenance/changes/20261231-ci-phase1/spec.md §7 待确认 Q1。
+name: pr-gate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: pr-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.11"  # 对齐 docker/Dockerfile.* 的 python:3.11-slim；与本地 3.12 的差异见 Q3
+
+jobs:
+  quality-gate:
+    runs-on: ubuntu-latest  # 是否有自托管 runner 待确认（Q2）
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install -r requirements-dev.txt
+
+      # ① 依赖完整性校验（pip 自带，零新增依赖）
+      - name: Verify dependency consistency
+        run: python -m pip check
+
+      # ② 语法/导入级冒烟：Phase 1 用它顶替尚未引入的 lint（SDD-2027-004）
+      - name: Compile smoke (8 business scripts)
+        run: |
+          python -m compileall -q client_server.py graph.py research_server.py \
+            streamlit_app.py search_api.py translate_api.py read_link.py use_browser.py
+
+      # ③ 全量单测 + 覆盖率（门禁参数在 pytest.ini addopts 内，勿重复追加 --cov）
+      - name: Unit tests with coverage
+        run: |
+          mkdir -p artifacts
+          python -m pytest -q \
+            --junitxml=artifacts/junit.xml \
+            --cov-report=xml:artifacts/coverage.xml
+
+      # ④ 覆盖率基线：pytest.ini 已 fail-under=95，此处再显式断言一次便于日志定位
+      - name: Assert coverage baseline (>=95%)
+        run: python -m coverage report --fail-under=95
+
+      # ⑤ 收集数守卫：防止用例被静默移出收集范围（AGENTS.md §4 反作弊条款）
+      #    基线 58 = 56 条离线 + 2 条集成；--collect-only 统计的是收集总数，
+      #    不扣除 -m 的 deselect（2026-12-31 实测输出 "collected tests: 58"）
+      - name: Guard collected test count
+        run: |
+          count=$(python -m pytest --collect-only -q 2>/dev/null \
+            | grep -oE '[0-9]+ tests collected' | grep -oE '^[0-9]+' | tail -1)
+          echo "collected tests: ${count:-<none>}"
+          if [ -z "$count" ] || [ "$count" -lt 58 ]; then
+            echo "收集用例数低于基线 58，疑似用例被删除或移出收集范围"; exit 1
+          fi
+
+      # ⑥ 制品归档（规则 7）；永久归档目标存储待确认（Q6）
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports-${{ github.run_id }}
+          path: artifacts/
+          retention-days: 90
+
+  # 集成冒烟：PR 中不跑（无真实服务），仅手动触发。
+  # 前置不满足时用例内部 pytest.fail，不使用 skip —— exit 非 0 即失败。
+  integration-smoke:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install -r requirements-dev.txt
+
+      - name: Run integration smoke
+        env:
+          # 变量名与 .env.example 保持一致，避免出现仓库中不存在的键名
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_BASE_URL: ${{ secrets.OPENAI_BASE_URL }}
+          DeepSeek_R1_0528: ${{ secrets.DeepSeek_R1_0528 }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          INTEGRATION_API_URL: ${{ vars.INTEGRATION_API_URL }}
+          BROWSER_SERVER_URL: ${{ vars.BROWSER_SERVER_URL }}
+        run: python -m pytest -q -m integration --no-cov
