@@ -11,7 +11,9 @@ FROM python:3.11-slim
 WORKDIR /app
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# --timeout/--retries：默认 15s 读超时在弱网下会反复 ReadTimeout 失败（实测 nvidia_cufft 下载中断），
+# 仅提高容错，不改变解析出的依赖版本
+RUN pip install --no-cache-dir --timeout 120 --retries 10 -r requirements.txt
 
 # research_server.py 依赖以下本地模块与 vendored 包，必须一并复制，否则启动即 ImportError
 COPY research_server.py .

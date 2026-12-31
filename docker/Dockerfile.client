@@ -5,7 +5,8 @@ WORKDIR /app
 
 # Install dependencies
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# --timeout/--retries：默认 15s 读超时在弱网下会反复 ReadTimeout 失败，仅提高容错
+RUN pip install --no-cache-dir --timeout 120 --retries 10 -r requirements.txt
 
 # Copy application code
 # 密钥不入镜像：不再 COPY .env，改由 docker compose 的 env_file 注入（SDD-2027-002）
