@@ -1,7 +1,9 @@
 # client_server.py
 import os
+import re
 from datetime import datetime
 from typing import Dict, List, Optional
+from urllib.parse import urlparse, urlunparse
 
 import uvicorn
 from dotenv import load_dotenv
@@ -61,6 +63,43 @@ def _content_to_text(content) -> str:
             for block in content
         )
     return str(content)
+
+
+# URL 匹配结果末尾可能粘上的标点（JSON 的 `",`、Markdown 链接的 `)。`、中文句号等），需统一裁掉
+URL_TRAILING_CHARS = "\"',;:.)]}>。，、；）】」』"
+
+
+def extract_sources(text: str) -> List[Dict[str, str]]:
+    """从工具输出文本中抽取来源 URL。
+
+    业务规则（2026-12-31 确认）：
+    1. 只统计工具输出中的 URL，报告正文里引用的 URL 不计入 —— 故调用方只传入工具输出
+    2. 归一化：忽略大小写（scheme 与 host）、忽略尾随斜杠、忽略查询参数与锚点
+    3. 仅输出 url 字段，不含 title
+
+    说明：归一化只对 scheme 与 host 做小写处理，路径保留原始大小写，
+    因为 URL 路径在多数站点是大小写敏感的，全小写会把不同页面错误合并。
+    """
+    sources: List[Dict[str, str]] = []
+    seen = set()
+    for raw_url in re.findall(r"https?://[^\s]+", text or "", flags=re.IGNORECASE):
+        cleaned = raw_url.rstrip(URL_TRAILING_CHARS)
+        parsed = urlparse(cleaned)
+        if not parsed.netloc:
+            continue
+        normalized = urlunparse((
+            parsed.scheme.lower(),
+            parsed.netloc.lower(),
+            parsed.path.rstrip("/"),
+            "",  # params
+            "",  # query
+            "",  # fragment
+        ))
+        if normalized in seen:
+            continue
+        seen.add(normalized)
+        sources.append({"url": normalized})
+    return sources
 
 
 @app.post("/research") # Removed response_model for StreamingResponse
@@ -173,13 +212,8 @@ async def research(request: ResearchRequest):
                     yield content_piece # Stream each piece of content
             
             # After streaming all report content, extract sources and send them as a final JSON chunk
-            # This is a common pattern: stream text, then send a structured JSON object at the end.
-            sources_list = []
-            import re
-            urls_found = re.findall(r'https?://[^\s]+', gathered_information_text + full_report_content)
-            for url_item in urls_found:
-                if url_item not in [src_item['url'] for src_item in sources_list]:
-                    sources_list.append({"url": url_item})
+            # 只从工具输出中提取来源：正文里引用的 URL 不计入 sources（业务规则）
+            sources_list = extract_sources(gathered_information_text)
 
             # Send a special marker or structure for sources
             # Option 1: Send as a JSON string prefixed by a known marker
