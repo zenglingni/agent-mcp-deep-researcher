@@ -10,12 +10,12 @@
 
 ```
 $ .venv/bin/python -m pytest -q
-39 passed in 0.72s
+42 passed in 2.26s
 
 $ .venv/bin/python -m pytest -q --cov=client_server --cov-report=term-missing
-client_server.py  90 stmts  1 miss  99%   Missing: 267
-TOTAL             90        1       99%
-39 passed in 2.32s
+client_server.py  93 stmts  1 miss  99%   Missing: 275
+TOTAL             93        1       99%
+42 passed in 2.26s
 
 $ .venv/bin/python -m compileall -q client_server.py
 compileall OK
@@ -23,10 +23,10 @@ compileall OK
 
 | 项 | 数量 |
 | --- | --- |
-| 通过 | **39** |
+| 通过 | **42** |
 | 失败 | 0 |
 | 跳过 | 0 |
-| 无法运行 | 0（当前用例全离线） |
+| 无法运行 | 0（离线用例）；真实端到端已单独执行，见 §7 |
 | 用例文件 | 3 个（`test_extract_sources.py` 24 / `test_research_stream.py` 12 / `test_sources_extraction.py` 3） |
 
 ---
@@ -57,6 +57,11 @@ compileall OK
 | D4 | 相邻 URL 被吞成一整串 | P1 | `test_trailing_punctuation_trimmed` 红灯，实际 `'...a",(https://...b)。...'` | `d44d3f4` | 已修复 |
 | D5 | 去重 O(n²) | P2 | 代码审阅（`in [...]` 每次重建列表） | `926218a` | 已修复 |
 | D6 | 平衡括号被当作尾随标点裁掉 | P2 | `test_should_preserve_parentheses_inside_url` 红灯，实际 `'...Foo_(bar'` | `94a8b5f` | 已修复 |
+| D7 | 转义换行 `\n`（两字符）不属空白，URL 跨行粘连 | P1 | 真实端到端首次出现 `'...png)\n\n'`、`'...jpg）\n\n'` | 本次 | 已修复 |
+| D8 | 方括号主机使 `urlparse` 抛 `Invalid IPv6 URL`，**整条报告丢弃并回退 error** | **P0** | 真实端到端第 2 次：正文 13264 字符已生成，尾元数据 `report_complete=false, error="Invalid IPv6 URL"` | 本次 | 已修复 |
+| D9 | Markdown 链接 `[文字](url)` 被合并为 `url](url)` | P1 | 真实端到端第 3 次：4 条 sources 形如 `https://cnbc.com/a.html](https://cnbc.com/a.html)` | 本次 | 已修复 |
+
+> D7/D8/D9 均**由真实端到端发现、单测未覆盖**：说明 mock 层用例无法替代集成验证，这一结论本身即为本次最重要的过程发现。
 
 ### 3.2 测试自身的错误（测试问题，非业务缺陷）
 
@@ -114,3 +119,57 @@ compileall OK
 | 放行条件 | ①在测试环境跑通 INT-04/05/06 ②UI 走一遍 E2E-01/02 ③确认无下游依赖原始 URL 值 |
 
 在 ①②③ 完成前，本变更**不应视为可发布**，仅可判定为"代码层通过、验证不完整"。
+
+---
+
+## 7. 真实端到端补验（2026-12-31，经授权执行）
+
+### 7.1 执行方式
+
+| 项 | 内容 |
+| --- | --- |
+| 环境 | 本地 `.venv/bin/python` 3.12.12 |
+| 服务 | `research_server` 绑 8010（8000 被历史进程占用，用临时启动器复用仓库代码）；`client_server` 绑 8093 |
+| 依赖 | 真实 MCP 工具 + 真实 DeepSeek + 真实 Tavily |
+| 请求 | `POST /research`，topic=`Anthropic与OpenAI与Google的AI竞争格局分析`，depth=`shallow`，format=`markdown` |
+| 证据 | 4 次运行产物 `/tmp/{e,f,g2,h2,i2}_rep.txt` |
+
+### 7.2 四次运行结果
+
+| 次序 | 耗时 | 字节 | error | report_complete | sources | 唯一 | 尾随标点 | 含引号 | 含反斜杠 | 结论 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 第 1 次 | 38s | 19921 | 0 | true | 71 | 71 | **29** | — | — | **无效**：8000/8089 被旧进程占用，实际测的是旧代码 |
+| 第 2 次 | 27s | 13798 | 0 | true | 8 | 8 | 0 | 0 | **2** | 暴露 **D7**（转义换行粘连） |
+| 第 3 次 | 38s | 20582 | **2** | **false** | 0 | 0 | 0 | 0 | 0 | 暴露 **D8**（`Invalid IPv6 URL` 致整条报告丢弃） |
+| 第 4 次 | 120s | 9953 | 0 | true | 17 | 17 | **4** | 0 | 0 | 暴露 **D9**（Markdown 链接合并） |
+| 第 5 次（修复后） | **35s** | 18372 | **0** | **true** | **45** | **45** | **0** | **0** | **0** | **通过** |
+
+### 7.3 最终质量判定（第 5 次）
+
+```
+耗时 35 秒 | 字节 18372 | error 0 | 分界符 1
+report_complete=True | 正文 13973 字符 | sources 45 | 唯一 45
+尾随标点 0 | 含引号 0 | 含反斜杠 0 | 含空白 0 | 含 "](" 0
+```
+
+对照规范三条规则：①仅工具输出（正文 URL 未混入，抽样核对一致）②归一化生效（无重复）③无 title 字段。**三条均满足**。
+
+### 7.4 新发现的质量问题（未违反已确认规则，待裁决）
+
+| # | 现象 | 样例 | 影响 |
+| --- | --- | --- | --- |
+| Q1 | 图片/资源链接被计入来源 | `.../image-7-1024x559.png`、`.../report.csv`、`/_next/image` | 来源列表含非内容页，可读性下降 |
+| Q2 | 站点首页/栏目页被计入 | `https://techcrunch.com`、`/about`、`/category/llms` | 同上 |
+| Q3 | 单次产出 45 条来源偏多 | — | 前端展示压力；是否设上限未裁决 |
+
+> 三项均需业务方裁决（对应 `test-plan.md` §9 待确认第 5 条"是否设条数上限"），本次**未擅自加过滤规则**。
+
+### 7.5 修订后的发布结论
+
+| 维度 | 判定 |
+| --- | --- |
+| 单元/契约层 | 通过（42/42，覆盖率 99%） |
+| 真实链路 | **通过**（35 秒，error 0，sources 45 条全部干净） |
+| UI 交互 | 未验证（E2E-01/02/03） |
+| 并发 | 未验证（INT-09） |
+| 结论 | **有条件通过**：技术验证已完成；放行前仍需 ①UI 走查一次 ②确认来源质量口径（Q1–Q3） |
