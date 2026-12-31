@@ -68,9 +68,11 @@ def _content_to_text(content) -> str:
 # URL 匹配结果末尾可能粘上的标点（JSON 的 `",`、Markdown 链接的 `)。`、中文句号等），需统一裁掉
 URL_TRAILING_CHARS = "\"',;:.)]}>。，、；）】」』"
 
-# URL 主体允许的字符：遇到空白、引号、尖括号、全角标点即终止。
-# 若仅用 [^\s]+，相邻的两个 URL（如 JSON 中的 `","`）会被吞成一整串。
-URL_BODY_CHARS = r"""https?://[^\s"'<>。，、；：！？（）《》「」『』【】]+"""
+# URL 主体允许的字符：遇到空白、引号、反斜杠、尖括号、全角标点即终止。
+# 若仅用 [^\s]+，相邻的两个 URL（如 JSON 中的 `","`）会被吞成一整串；
+# 工具输出常是「转义后的 JSON 字符串」，其换行为两个字符 `\` + `n`，
+# 不属空白，故必须把反斜杠也作为终止符，否则 URL 会跨行粘连。
+URL_BODY_CHARS = r"""https?://[^\s"'\\<>。，、；：！？（）《》「」『』【】]+"""
 
 
 def extract_sources(text: str) -> List[Dict[str, str]]:
@@ -87,14 +89,20 @@ def extract_sources(text: str) -> List[Dict[str, str]]:
     sources: List[Dict[str, str]] = []
     seen = set()
     for raw_url in re.findall(URL_BODY_CHARS, text or "", flags=re.IGNORECASE):
+        # Markdown 链接 [文字](url) 会让匹配吞成 "url](url)"，取最后一个 "](" 之后的片段
+        cleaned = raw_url.rsplit("](", 1)[-1]
         # 尾部逐字符裁剪标点；若遇到与已出现 "(" 配对的 ")" 则保留，
         # 否则维基类 URL（/wiki/Foo_(bar)）的闭括号会被误裁。
-        cleaned = raw_url
         while cleaned and cleaned[-1] in URL_TRAILING_CHARS:
             if cleaned[-1] == ")" and cleaned.count("(") >= cleaned.count(")"):
                 break
             cleaned = cleaned[:-1]
-        parsed = urlparse(cleaned)
+        try:
+            parsed = urlparse(cleaned)
+        except ValueError:
+            # 形如 https://x[bad 的方括号主机不可解析（urlparse 抛 Invalid IPv6 URL），
+            # 必须跳过单条 URL，不能让其冒泡中断整个流式请求。
+            continue
         if not parsed.netloc:
             continue
         normalized = urlunparse((

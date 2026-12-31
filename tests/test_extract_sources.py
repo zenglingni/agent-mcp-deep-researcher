@@ -200,3 +200,40 @@ def test_should_skip_url_when_host_is_missing() -> None:
 
     # Assert
     assert urls == ["https://example.com/ok"]
+
+
+def test_should_stop_url_at_escaped_newline() -> None:
+    """U-21：工具输出常是转义后的 JSON，换行为 `\\` + `n` 两字符，URL 不得跨过它继续吞。"""
+    # Arrange
+    text = 'https://a.example.com/img.png)\\n\\nNext https://b.example.com/page'
+
+    # Act
+    urls = _urls(text)
+
+    # Assert
+    assert urls == ["https://a.example.com/img.png", "https://b.example.com/page"]
+    assert all("\\" not in url for url in urls)
+
+
+def test_should_skip_unparseable_url_without_raising() -> None:
+    """U-22：方括号主机等不可解析 URL 会让 urlparse 抛 ValueError，须跳过而非中断。"""
+    # Arrange
+    text = "https://[oops/path 与 https://example.com/ok"
+
+    # Act
+    urls = _urls(text)
+
+    # Assert
+    assert urls == ["https://example.com/ok"]
+
+
+def test_should_split_markdown_link_when_urls_merge() -> None:
+    """U-23：Markdown 链接 [文字](url) 会把匹配吞成 "url](url)"，须取后段并去掉尾括号。"""
+    # Arrange
+    text = "来源：[CNBC](https://www.cnbc.com/a.html](https://www.cnbc.com/a.html)"
+
+    # Act
+    urls = _urls(text)
+
+    # Assert
+    assert urls == ["https://www.cnbc.com/a.html"]
