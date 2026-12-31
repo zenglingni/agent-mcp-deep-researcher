@@ -9,9 +9,11 @@ r"""/research 流式契约用例（P0/P1）。
 不覆盖：真实 MCP/LLM 链路（属集成用例，须显式开启）。
 """
 
+import asyncio
 import json
 import os
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -488,3 +490,50 @@ def test_should_default_mcp_url_when_env_absent(monkeypatch) -> None:
     assert response.status_code == 200
     assert captured["config"]["research"]["url"] == "http://localhost:8000/sse"
     assert captured["config"]["research"]["transport"] == "sse"
+
+
+# --------------------------------------------- M-5：心跳必须增量下发，而非整体缓冲
+
+
+def test_should_flush_heartbeat_before_agent_finishes(monkeypatch) -> None:
+    """M-5：agent 收集资料期间客户端必须已能读到心跳换行，否则长耗时请求会被判空响应。"""
+    # Arrange
+    gate = threading.Event()
+
+    class _BlockingAgent:
+        """一直挂起，直到测试放行，用于模拟耗时数分钟的资料收集。"""
+
+        async def ainvoke(self, payload, config=None):
+            while not gate.is_set():
+                await asyncio.sleep(0.01)
+            return {"messages": []}
+
+    monkeypatch.setattr(client_server, "MultiServerMCPClient", _MCP)
+    monkeypatch.setattr(client_server, "create_react_agent", lambda bound_model, tools: _BlockingAgent())
+    monkeypatch.setattr(client_server, "model", _Model())
+    # 兜底放行：即使断言失败或响应被缓冲，也不会让用例挂死
+    safety = threading.Timer(3.0, gate.set)
+    safety.start()
+
+    try:
+        with TestClient(client_server.app) as client:
+            with client.stream(
+                "POST",
+                "/research",
+                json={"topic": "t", "depth": "shallow", "format": "markdown"},
+            ) as response:
+                raw_iter = response.iter_raw()
+                # Act
+                first_chunk = next(raw_iter)
+
+                # Assert：心跳先到，且此时 agent 仍未返回
+                assert first_chunk == b"\n"
+                assert not gate.is_set(), "心跳到达时 agent 仍未返回，说明响应被整体缓冲而非增量下发"
+
+                gate.set()
+                rest = b"".join(raw_iter)
+    finally:
+        safety.cancel()
+        gate.set()
+
+    assert "ENDOFTEXTSTREAM" in rest.decode()
