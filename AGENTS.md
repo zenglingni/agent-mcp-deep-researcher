@@ -20,7 +20,9 @@
 | 工具实现 | 搜索 `search_api.py`(Tavily/SerpApi)、取页 `read_link.py`、翻译 `translate_api.py`、论文 `arxiv`、PDF OCR `docling`、浏览器 `browser_use.Agent` | 各文件 |
 | 配置 | 全部走环境变量，且多为 `os.environ['X']` 直接取值（缺失即抛 KeyError） | [.env.example](.env.example) |
 | 数据库 | 业务代码**无**任何数据库/ORM/缓存依赖 | 全仓 grep sqlite/mysql/postgres/redis/sqlalchemy 无命中 |
-| 测试 | 项目自身**无测试用例**；根目录 `pytest --collect-only -q` 收集 0 项 | 实测 |
+| 测试 | 已有 `tests/test_sources_extraction.py`（3 条用例，覆盖 sources 抽取与归一化），`.venv/bin/python -m pytest -q` 实测 3 passed；其余模块仍为零测试 | 实测 |
+| 测试配置 | 仓库根 `pytest.ini` 已存在，`testpaths = tests` | 文件存在 |
+| Python 环境 | **必须用 `.venv/bin/python`**；系统 `python3` 无项目依赖，导入 `client_server` 等会失败 | 实测 |
 | 第三方内嵌代码 | `browser_use/` 为 vendored 的 browser-use 副本，已被 git 纳管（42 文件），**无 LICENSE / version 声明** | `git ls-files browser_use` |
 | 容器编排 | [docker-compose.yml](docker-compose.yml) 引用 `browser_server.py`、`report_server.py`，**仓库中不存在** | 构建必失败（推测：COPY 阶段报错） |
 | CI | 仓库无 `.github/`、`.gitlab-ci.yml`、pre-commit 等任何 CI 配置 | 目录扫描 |
@@ -125,23 +127,36 @@ docs/maintenance/
 - 新增 `skip` 必须在 `test-plan.md` 写明原因与解除条件。`browser_use/` 内既有 `@pytest.mark.skip` 不得扩大范围。
 - 覆盖率：当前**无基线**。建立基线前，不得以"覆盖率未下降"作为质量结论；结论只能来自"针对性用例已执行"。
 
+**测试落位（硬性）**
+
+- 用例统一放 `tests/`，文件名 `test_<被测对象>.py`，由根目录 `pytest.ini` 的 `testpaths = tests` 收集。
+- 不得把测试文件散落在仓库根目录或被 `testpaths` 覆盖不到的路径；新增目录需在提交信息中说明理由。
+- 每个缺陷修复必须附「红 → 绿」证据：先提交/记录失败输出，再提供转绿后的输出，两者都要进 `test-plan.md`。
+
+**默认纯离线（硬性）**
+
+- 单元测试**不得**真连 MCP 服务（8000）、不得调用真实 LLM、不得依赖 `.env` 内的真实凭据，也不得读写外网。
+- 必须用 `monkeypatch` 替换外部依赖点。已验证可行的三个替换点：`MultiServerMCPClient`（MCP 客户端）、`create_react_agent`（agent 构造）、`model`（`ChatOpenAI` 实例，其 `astream` 用假异步生成器替换）。
+- 需要真实网络的验证只能写成集成用例，且必须显式通过环境变量开启，并在 `test-plan.md` 标注"未验证"直到实际执行。
+
 **当前可用的验证命令（已实测）**
 
 ```bash
-# 语法/导入级冒烟（8 个业务脚本，全部通过）
-python3 -m compileall -q client_server.py graph.py research_server.py \
+# 语法/导入级冒烟（8 个业务脚本）
+.venv/bin/python -m compileall -q client_server.py graph.py research_server.py \
   streamlit_app.py search_api.py translate_api.py read_link.py use_browser.py
 
-# 测试收集（当前仓库收集 0 项 —— 这是待补齐的技术债，不是"通过"）
-python3 -m pytest --collect-only -q
+# 单元测试（当前 3 条，实测 3 passed）
+.venv/bin/python -m pytest -q
 
-# 后续新增用例后的执行入口（pytest 8.3.4 已安装）
-python3 -m pytest -q
-python3 -m pytest -q -m integration          # 需外部服务凭据
+# 仅看收集情况（确认用例是否被真正收集，避免"空跑即通过"）
+.venv/bin/python -m pytest --collect-only -q
+
+# 集成用例（需外部服务与凭据，默认不运行）
+.venv/bin/python -m pytest -q -m integration
 ```
 
-> 注意：本机环境实测 `fastapi` 导入失败、`serpapi`/`patchright` 缺失、`browser_use` 无法导入、`.env` 不存在。
-> 因此 `compileall` 通过**不等于**服务可运行；服务启动类结论必须标注"未验证"。
+> `pytest --collect-only` 输出 "no tests collected" 时**不得视为通过**，那说明用例没被收集到。
 
 ---
 
@@ -227,9 +242,9 @@ fix(api): 修复流式响应缺少 ENDOFTEXTSTREAM 分界导致来源解析丢�
 4. `graph.py` 整条 LangGraph 流程未被 `/research` 使用，且 `collect_data` 内为 `"Simulated data collection"` 占位数据。
 5. `/research` 流式协议以字符串 `ENDOFTEXTSTREAM` 分界，客户端用启发式 JSON 判断，脆弱。
 6. 各服务存在大量 `print` 输出完整 prompt 与结果，有信息泄露与性能风险。
-7. 项目自身零测试；`browser_use/` 为无版本标识的 vendored 副本。
+7. 测试覆盖极低：仅 `tests/test_sources_extraction.py` 3 条用例（sources 抽取与归一化），`client_server`、`research_server`、`graph.py`、`streamlit_app.py`、工具层均无自动化测试；覆盖率无基线。`browser_use/` 为无版本标识的 vendored 副本。
 8. 端口规划分散（8000/8001/8080/8501 分别散落在代码、脚本、compose 中），无双处一致性校验。
-
+9. `/research` 的 sources 抽取已改为纯函数 `extract_sources()`，但端到端行为（真实检索下 sources 数量与质量）尚未在修复后回归验证。
 ---
 
 ## 9. 待确认清单（阻塞项，需人工补充）
