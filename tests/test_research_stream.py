@@ -80,7 +80,13 @@ class _MCP:
         return []
 
 
-def _post(monkeypatch, agent: _Agent, model=None, sink: dict | None = None) -> str:
+def _post(
+    monkeypatch,
+    agent: _Agent,
+    model=None,
+    sink: dict | None = None,
+    payload: dict | None = None,
+) -> str:
     # sink 用于捕获 create_react_agent 的入参，供 R-12 断言 model/tools 的绑定顺序
     captured = sink if sink is not None else {}
 
@@ -89,11 +95,13 @@ def _post(monkeypatch, agent: _Agent, model=None, sink: dict | None = None) -> s
         captured["tools"] = tools
         return agent
 
+    request_body = payload if payload is not None else {"topic": "t", "depth": "shallow", "format": "markdown"}
+
     monkeypatch.setattr(client_server, "MultiServerMCPClient", _MCP)
     monkeypatch.setattr(client_server, "create_react_agent", _make_agent)
     monkeypatch.setattr(client_server, "model", model or _Model())
     with TestClient(client_server.app) as client:
-        response = client.post("/research", json={"topic": "t", "depth": "shallow", "format": "markdown"})
+        response = client.post("/research", json=request_body)
     assert response.status_code == 200
     return response.text
 
@@ -386,3 +394,97 @@ def test_should_skip_tool_message_with_empty_content(monkeypatch) -> None:
 
     # Assert
     assert [s["url"] for s in meta["sources"]] == ["https://example.com/ok"]
+
+
+# --------------------------------------------- M-4：对外契约的字段集合（成功/失败）
+
+
+def test_should_expose_exact_metadata_keys_on_success(monkeypatch) -> None:
+    """成功元数据必须恰为 report_complete 与 sources 两键，多一个少一个都属契约变更。"""
+    # Arrange
+    agent = _Agent([_Msg("https://example.com/a", "tool")])
+
+    # Act
+    _body, meta = _split_meta(_post(monkeypatch, agent))
+
+    # Assert
+    assert set(meta) == {"report_complete", "sources"}
+    assert all(set(item) == {"url"} for item in meta["sources"])
+
+
+def test_should_expose_exact_metadata_keys_on_error(monkeypatch) -> None:
+    """异常元数据必须恰为 report_complete、error、sources 三键。"""
+    # Arrange
+    agent = _Agent(exc=RuntimeError("boom"))
+
+    # Act
+    _body, meta = _split_meta(_post(monkeypatch, agent))
+
+    # Assert
+    assert set(meta) == {"report_complete", "error", "sources"}
+
+
+# --------------------------------------------- M-6：请求侧边界与配置回退
+
+
+def test_should_reject_request_without_topic(monkeypatch) -> None:
+    """缺 topic 时必须由请求模型拦截为 422，不得进入流式分支。"""
+    # Arrange
+    monkeypatch.setattr(client_server, "MultiServerMCPClient", _MCP)
+
+    # Act
+    with TestClient(client_server.app) as client:
+        response = client.post("/research", json={"depth": "shallow"})
+
+    # Assert
+    assert response.status_code == 422
+
+
+def test_should_fall_back_to_medium_depth_instruction(monkeypatch) -> None:
+    """depth 为非法值时回退 medium 指令，而非抛错或空指令。"""
+    # Arrange
+    agent = _Agent([_Msg("https://example.com/a", "tool")])
+
+    # Act
+    _post(monkeypatch, agent, payload={"topic": "t", "depth": "no-such-depth", "format": "markdown"})
+
+    # Assert
+    payload, _config = agent.calls[0]
+    assert "comprehensive analysis" in payload["messages"]
+
+
+def test_should_pass_format_into_report_prompt(monkeypatch) -> None:
+    """format 原样进入报告提示词（当前不做枚举校验，属已知弱约束）。"""
+    # Arrange
+    agent = _Agent([_Msg("https://example.com/a", "tool")])
+    model = _Model()
+
+    # Act
+    _post(monkeypatch, agent, model=model, payload={"topic": "t", "depth": "shallow", "format": "html"})
+
+    # Assert
+    assert "Format: html" in model.prompts[-1]
+
+
+def test_should_default_mcp_url_when_env_absent(monkeypatch) -> None:
+    """未设置 BROWSER_SERVER_URL 时，MCP 连接串回退到 localhost:8000/sse。"""
+    # Arrange
+    captured: dict = {}
+
+    class _RecordingMCP(_MCP):
+        def __init__(self, config=None, **_kwargs) -> None:
+            captured["config"] = config
+
+    monkeypatch.delenv("BROWSER_SERVER_URL", raising=False)
+    monkeypatch.setattr(client_server, "MultiServerMCPClient", _RecordingMCP)
+    monkeypatch.setattr(client_server, "create_react_agent", lambda bound_model, tools: _Agent([]))
+    monkeypatch.setattr(client_server, "model", _Model())
+
+    # Act
+    with TestClient(client_server.app) as client:
+        response = client.post("/research", json={"topic": "t", "depth": "shallow", "format": "markdown"})
+
+    # Assert
+    assert response.status_code == 200
+    assert captured["config"]["research"]["url"] == "http://localhost:8000/sse"
+    assert captured["config"]["research"]["transport"] == "sse"
