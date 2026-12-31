@@ -20,7 +20,13 @@ from search_api import search_by_tavily
 from translate_api import translate_text
 
 # Initialize MCP server
-mcp = FastMCP("Web Browser Provider", port=8000)
+# host 默认 127.0.0.1 以保持本机行为不变；容器内需监听 0.0.0.0，否则其他容器
+# 访问 research-server:8000 会被拒绝（实测 ConnectionRefused）
+mcp = FastMCP(
+    "Web Browser Provider",
+    host=os.environ.get("MCP_HOST", "127.0.0.1"),
+    port=8000,
+)
 
 # browser_session = BrowserSession()
 

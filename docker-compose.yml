@@ -17,6 +17,9 @@ services:
       dockerfile: docker/Dockerfile.research
     ports:
       - "8000:8000"
+    environment:
+      # 容器内必须监听 0.0.0.0，否则 client-server 访问 research-server:8000 被拒绝
+      - MCP_HOST=0.0.0.0
     env_file:
       - .env
 
