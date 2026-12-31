@@ -157,6 +157,13 @@ def main():
                                 # A simple heuristic: does it look like a JSON object?
                                 if line.strip().startswith('{') and line.strip().endswith('}'):
                                     sources_data = json.loads(line)
+                                    # 服务端异常分支会返回带 error 字段的 JSON，需把真实错误透出，
+                                    # 否则会被当作 sources 处理后只剩一句 "Empty response"
+                                    if isinstance(sources_data, dict) and sources_data.get("error"):
+                                        server_error = str(sources_data["error"])
+                                        st.error(f"服务端返回错误：{server_error}")
+                                        current_report_content = f"Error: {server_error}"
+                                        break
                                     if isinstance(sources_data, dict) and 'sources' in sources_data:
                                         current_report_sources = sources_data.get("sources", [])
                                         # Once sources are received, we assume the report text stream is complete
