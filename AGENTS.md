@@ -20,8 +20,9 @@
 | 工具实现 | 搜索 `search_api.py`(Tavily/SerpApi)、取页 `read_link.py`、翻译 `translate_api.py`、论文 `arxiv`、PDF OCR `docling`、浏览器 `browser_use.Agent` | 各文件 |
 | 配置 | 全部走环境变量，且多为 `os.environ['X']` 直接取值（缺失即抛 KeyError） | [.env.example](.env.example) |
 | 数据库 | 业务代码**无**任何数据库/ORM/缓存依赖 | 全仓 grep sqlite/mysql/postgres/redis/sqlalchemy 无命中 |
-| 测试 | 已有 `tests/test_sources_extraction.py`（3 条用例，覆盖 sources 抽取与归一化），`.venv/bin/python -m pytest -q` 实测 3 passed；其余模块仍为零测试 | 实测 |
-| 测试配置 | 仓库根 `pytest.ini` 已存在，`testpaths = tests` | 文件存在 |
+| 测试 | 已有 43 条离线用例：`test_extract_sources.py`（23）、`test_research_stream.py`（14）、`test_sources_extraction.py`（3）；`.venv/bin/python -m pytest -q` 实测 43 passed，`client_server.py` 行/分支覆盖率 100% | 实测 |
+| 测试配置 | 仓库根 `pytest.ini`（`testpaths`、`addopts` 含覆盖率门禁、`integration` marker）与 `.coveragerc`（分支统计与豁免） | 文件存在 |
+| 未测模块 | `research_server.py`、`streamlit_app.py`、`search_api.py`、`translate_api.py`、`read_link.py` 仍为零测试；`graph.py` 为死代码已豁免 | 实测 |
 | Python 环境 | **必须用 `.venv/bin/python`**；系统 `python3` 无项目依赖，导入 `client_server` 等会失败 | 实测 |
 | 第三方内嵌代码 | `browser_use/` 为 vendored 的 browser-use 副本，已被 git 纳管（42 文件），**无 LICENSE / version 声明** | `git ls-files browser_use` |
 | 容器编排 | [docker-compose.yml](docker-compose.yml) 引用 `browser_server.py`、`report_server.py`，**仓库中不存在** | 构建必失败（推测：COPY 阶段报错） |
@@ -127,7 +128,7 @@ docs/maintenance/
 - 改已有逻辑前，先补锁定当前行为的测试；若当前行为本身就是缺陷，需在 `spec.md` 中显式声明"该断言将被修正"，并说明旧行为与新行为。
 - 外部服务依赖的用例：可用 `@pytest.mark.integration` 标记并需显式环境变量才运行；**未运行的集成用例必须在 `test-plan.md` 登记为"未验证"**，不得默认视为通过。
 - 新增 `skip` 必须在 `test-plan.md` 写明原因与解除条件。`browser_use/` 内既有 `@pytest.mark.skip` 不得扩大范围。
-- 覆盖率：当前**无基线**。建立基线前，不得以"覆盖率未下降"作为质量结论；结论只能来自"针对性用例已执行"。
+- 覆盖率：门禁与豁免见下方「覆盖率门禁」；**高覆盖率不等于断言充分**——`client_server.py` 曾达 99% 覆盖率时，真实链路仍连续暴露 3 个缺陷（转义换行粘连、`urlparse` 抛错致整条报告作废、Markdown 链接合并）。
 
 **测试落位（硬性）**
 
@@ -148,17 +149,41 @@ docs/maintenance/
 .venv/bin/python -m compileall -q client_server.py graph.py research_server.py \
   streamlit_app.py search_api.py translate_api.py read_link.py use_browser.py
 
-# 单元测试（当前 3 条，实测 3 passed）
+# 单元测试（默认已带覆盖率门禁，实测 43 passed、覆盖率 100%）
 .venv/bin/python -m pytest -q
 
 # 仅看收集情况（确认用例是否被真正收集，避免"空跑即通过"）
 .venv/bin/python -m pytest --collect-only -q
 
-# 集成用例（需外部服务与凭据，默认不运行）
-.venv/bin/python -m pytest -q -m integration
+# 集成用例（需外部服务与凭据；--no-cov 是必须的，否则 0 覆盖率会触发 fail-under）
+.venv/bin/python -m pytest -q -m integration --no-cov
 ```
 
 > `pytest --collect-only` 输出 "no tests collected" 时**不得视为通过**，那说明用例没被收集到。
+
+**覆盖率门禁（硬性，配置在 `pytest.ini` + `.coveragerc`）**
+
+| 对象 | 阈值 | 现状 |
+| --- | --- | --- |
+| `client_server.py` 语句 | ≥ 95% | 100%（91/91） |
+| `client_server.py` 分支 | ≥ 90% | 100%（20/20） |
+| 新增函数 | 必须 100% 语句 + 100% 分支 | — |
+| 项目整体 | **暂不设阈值** | 5 个模块零测试，强设只会诱导假测试 |
+
+门禁由 `pytest.ini` 的 `--cov-fail-under=95` 强制执行，覆盖率不足时 `pytest` 直接失败。
+
+**豁免范围（已写入 `.coveragerc`，新增豁免必须在此登记理由）**
+
+1. `browser_use/**` —— vendored 第三方代码，无 version、无 License
+2. `graph.py` —— **历史死代码**：`client_server.py:34` 有 `research_graph = make_graph()`，全仓再无使用，端点走 `create_react_agent` 直连
+3. `if __name__ == "__main__":` 整块与 `raise NotImplementedError`
+4. 需在进程外验证的启动代码（如 `uvicorn.run`）
+
+**反作弊条款（硬性）**
+
+- 禁止用 `# pragma: no cover` 掩盖**业务分支**；豁免只能走 `.coveragerc` 并附理由
+- 禁止为过阈值而删除断言、把精确断言放宽为 `in`、改成"不抛异常即通过"、或把用例标 `skip`
+- 覆盖率达标不能替代集成验证：真实链路的保护由 `pytest -m integration` 独立承担
 
 ---
 
