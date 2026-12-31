@@ -87,7 +87,13 @@ def extract_sources(text: str) -> List[Dict[str, str]]:
     sources: List[Dict[str, str]] = []
     seen = set()
     for raw_url in re.findall(URL_BODY_CHARS, text or "", flags=re.IGNORECASE):
-        cleaned = raw_url.rstrip(URL_TRAILING_CHARS)
+        # 尾部逐字符裁剪标点；若遇到与已出现 "(" 配对的 ")" 则保留，
+        # 否则维基类 URL（/wiki/Foo_(bar)）的闭括号会被误裁。
+        cleaned = raw_url
+        while cleaned and cleaned[-1] in URL_TRAILING_CHARS:
+            if cleaned[-1] == ")" and cleaned.count("(") >= cleaned.count(")"):
+                break
+            cleaned = cleaned[:-1]
         parsed = urlparse(cleaned)
         if not parsed.netloc:
             continue
