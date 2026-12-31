@@ -68,6 +68,10 @@ def _content_to_text(content) -> str:
 # URL 匹配结果末尾可能粘上的标点（JSON 的 `",`、Markdown 链接的 `)。`、中文句号等），需统一裁掉
 URL_TRAILING_CHARS = "\"',;:.)]}>。，、；）】」』"
 
+# URL 主体允许的字符：遇到空白、引号、尖括号、全角标点即终止。
+# 若仅用 [^\s]+，相邻的两个 URL（如 JSON 中的 `","`）会被吞成一整串。
+URL_BODY_CHARS = r"""https?://[^\s"'<>。，、；：！？（）《》「」『』【】]+"""
+
 
 def extract_sources(text: str) -> List[Dict[str, str]]:
     """从工具输出文本中抽取来源 URL。
@@ -82,7 +86,7 @@ def extract_sources(text: str) -> List[Dict[str, str]]:
     """
     sources: List[Dict[str, str]] = []
     seen = set()
-    for raw_url in re.findall(r"https?://[^\s]+", text or "", flags=re.IGNORECASE):
+    for raw_url in re.findall(URL_BODY_CHARS, text or "", flags=re.IGNORECASE):
         cleaned = raw_url.rstrip(URL_TRAILING_CHARS)
         parsed = urlparse(cleaned)
         if not parsed.netloc:
