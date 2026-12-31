@@ -13,6 +13,9 @@ playwright
 tiktoken
 markdown
 python-multipart
+# browser_use/telemetry/service.py 直接 `from posthog import Posthog`，
+# 本地靠 browser-use/deepeval 的间接依赖才装上，容器内会 ModuleNotFoundError，故显式声明
+posthog
 arxiv
 docling
 langchain_text_splitters
