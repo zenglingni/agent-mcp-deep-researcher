@@ -100,13 +100,21 @@ def test_success_path_contract(monkeypatch) -> None:
 
 
 def test_body_urls_not_counted_as_sources(monkeypatch) -> None:
-    tool_output = "https://example.com/from-tool"
-    body, meta = _split_meta(_post(monkeypatch, _Agent([_Msg(tool_output, "tool")])))
+    """R-02：正文中出现的 URL 不得计入 sources，sources 只来自工具输出。"""
+    # Arrange
+    tool_url = "https://example.com/from-tool"
+    body_only_url = "https://report-only.example.org/gamma"
+    report = f"# 报告标题\n\n工具结论见 {tool_url}，另参考 {body_only_url}。\n"
 
+    # Act
+    body, meta = _split_meta(_post(monkeypatch, _Agent([_Msg(tool_url, "tool")]), model=_Model([report])))
+
+    # Assert
     urls = [s["url"] for s in meta["sources"]]
-    assert urls == ["https://example.com/from-tool"]
-    # 正文中不存在该 URL 之外的来源；确保没有把正文文本当作来源
-    assert all("from-tool" in u for u in urls)
+    assert urls == [tool_url]
+    assert not any("report-only" in url for url in urls)
+    # 反证：正文确实带了该 URL，否则上面的断言无法证明「正文 URL 被排除」
+    assert body_only_url in body
 
 
 def test_error_branch_keeps_marker_and_flags_incomplete(monkeypatch) -> None:
