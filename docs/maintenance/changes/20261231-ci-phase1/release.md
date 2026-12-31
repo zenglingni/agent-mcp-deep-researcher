@@ -18,6 +18,8 @@
 | 仓库 Secret | 需配置 `OPENAI_API_KEY`、`OPENAI_BASE_URL`、`DeepSeek_R1_0528`、`TAVILY_API_KEY`（**仅集成任务需要**） | PR 门禁不依赖任何 Secret |
 | 仓库 Variable | 需配置 `INTEGRATION_API_URL`、`BROWSER_SERVER_URL`（**待确认**） | 仅集成任务使用 |
 | 分支保护 | 建议要求 `pr-gate / quality-gate` 必须通过 | 需仓库管理员操作（**非本次可执行**） |
+| compose 服务定义 | `browser-server` → `research-server`；删除 `report-server`；各服务改 `env_file` 注入 | 任何引用旧服务名（`browser-server`/`report-server`）的外部脚本需同步；本地 `run_all.sh` 不受影响 |
+| 镜像内容 | 4 个 Dockerfile 不再 `COPY .env` | 部署前必须 `cp .env.example .env` 并填写，否则容器内配置缺失 |
 
 ## 3. 部署步骤
 

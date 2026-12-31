@@ -14,6 +14,10 @@
 | CI-T8 | 范围外文件未被改动 | 契约 | git 仓库 | `git status --porcelain` + `git diff` 三文件 | 仅新增预期文件 | ✅ 已执行 |
 | CI-T9 | 工作流真实运行 | 集成 | GitHub Actions + Q1/Q2 确认 | 触发 `quality-gate` | 全绿，artifacts 可下载 | **未验证（T15）** |
 | CI-T10 | 集成任务手动触发 | 集成 | secrets/vars 配置（Q7） | `workflow_dispatch` | 2 passed 或明确失败原因 | **未验证** |
+| CI-T11 | compose 静态校验 | 配置 | Docker CLI（不需 daemon） | `docker compose config -q` | exit 0，服务数为 3 | ✅ 已执行（`compose config OK`） |
+| CI-T12 | 镜像内无 `.env` | 安全 | 仓库 | `grep -rn "COPY .env" docker/` | 仅注释命中，无实际指令 | ✅ 已执行 |
+| CI-T13 | 实际构建与启动 | 集成 | Docker daemon | `docker compose up --build` | 三服务健康、`/openapi.json` 200 | **未验证**（daemon 未运行） |
+| CI-T14 | 默认门禁无回归（改 Docker 后复跑） | 单元 | `.venv` | `pytest -q` | 56 passed, 2 deselected | ✅ 已执行 |
 
 ## 2. 无法自动化、必须手工的验证
 
@@ -38,6 +42,7 @@
 | CI-T3/T4 | 依赖安装与一致性 | 避免污染现有 `.venv` | 在 CI 或临时 venv 中执行 |
 | CI-T9 | 首次真实运行 | 无 GitHub Actions 执行权限/额度确认（Q1/Q2） | 平台侧触发一次并回填 |
 | CI-T10 | 集成任务 | secrets/vars 未配置（Q7） | 配置后手动触发 |
+| CI-T13 | 实际镜像构建与容器启动 | Docker daemon 未运行 | 启动 Docker 后执行 `docker compose up --build` |
 | T15 | 首次真实 CI 验证 | 同上 | 同上 |
 
 ## 5. 可执行验证命令（本地）

@@ -19,5 +19,12 @@
 | T13 | 密钥明文扫描 | 工作流与依赖文件中无 `sk-` / `tvly-` 字面量 | T1,T9 | [x] |
 | T14 | 落 SDD 6 份文档 | 本目录存在 spec/design/tasks/test-plan/release/checklist | — | [x] |
 | T15 | 首次真实 CI 运行验证 | GitHub Actions 上 `quality-gate` 全绿 | Q1、Q2 | [ ] |
+| T16 | `Dockerfile.client` / `.streamlit` 移除 `COPY .env` | 文件中无实际 `COPY .env` 指令（仅注释） | — | [x] |
+| T17 | 新增 `docker/Dockerfile.research` | 复制 `research_server.py` 及其本地依赖（read_link/search_api/translate_api/browser_use） | — | [x] |
+| T18 | compose 改为 `research-server`，删除 `report-server` | `docker compose config --services` 输出 3 个服务 | T17 | [x] |
+| T19 | 各服务改 `env_file: .env`，移除 `.env` volume | compose 中不存在 `./.env:/app/.env` | T18 | [x] |
+| T20 | 新增 `.dockerignore` | 含 `.env`、`.git/`、`tests/`、`docs/` | — | [x] |
+| T21 | 删除 `Dockerfile.browser` / `Dockerfile.report` | 文件已不存在，且全仓无引用 | T18 | [x] |
+| T22 | 实际镜像构建与容器启动 | `docker compose up --build` 三服务健康 | Docker daemon | [ ] |
 
-> T15 为**未验证**项：本地无法执行 GitHub Actions，需在平台侧首次触发后回填结果（见 test-plan §4）。
+> T15、T22 为**未验证**项：本地无 GitHub Actions 权限、Docker daemon 未运行。

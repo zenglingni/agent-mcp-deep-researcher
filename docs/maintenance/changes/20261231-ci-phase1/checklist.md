@@ -11,7 +11,7 @@
 - [x] `requirements.txt` 未改动
 - [x] `pytest.ini` / `.coveragerc` 未改动
 - [x] 业务代码未改动（`client_server.py` 等 8 脚本零 diff）
-- [x] Dockerfile / docker-compose.yml 未改动
+- [x] Dockerfile / compose 改动仅限 SDD-2027-002 已授权范围（删 `COPY .env`、新增 `Dockerfile.research`、服务重排、删两个坏文件）
 - [x] 未新增 ruff / mypy / pip-audit 等未授权依赖
 - [x] 未配置任何 Secret、Variable、生产环境、密钥
 
@@ -26,7 +26,7 @@
 | 全量单元测试 | ✅ 已配置 | `pytest -q`（56 条） |
 | 覆盖率统计 | ✅ 已配置 | addopts + 显式 `--fail-under=95` |
 | 第三方漏洞扫描 | ⏸ 阻塞 | 需 pip-audit / Dependabot（Q4） |
-| 制品构建验证 | 🔴 未配置 | compose 构建必失败，归 SDD-2027-002（Q5） |
+| 制品构建验证 | 🟡 已修链路 | 2026-12-31 授权执行 SDD-2027-002：删除 `COPY .env`、新增 `Dockerfile.research`、compose 改为 research-server 并移除 report-server、新增 `.dockerignore`；`docker compose config -q` 通过。**实际构建与启动未验证（daemon 未运行）** |
 
 ## 4. 覆盖率三重策略
 

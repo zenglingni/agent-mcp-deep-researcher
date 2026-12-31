@@ -32,7 +32,7 @@
 | --- | --- |
 | 不引入 ruff / black / mypy / pip-audit | 需新增 dev 依赖，待授权（Q4）；对应规则 4 的 3 个步骤在 Phase 1 标为阻塞 |
 | 不修改 `requirements.txt` | AGENTS.md §2.2 禁区；且本次变更不需要 |
-| 不修改任何 Dockerfile / docker-compose.yml | 属 SDD-2027-002，含 P0 安全项（`COPY .env`），需单独授权 |
+| ~~不修改任何 Dockerfile / docker-compose.yml~~ | 已于 2026-12-31 获授权执行（SDD-2027-002）：移除 `COPY .env`、新增 `Dockerfile.research`、compose 改为 `research-server` 并移除 `report-server`、新增 `.dockerignore`、删除两个引用了不存在源码的 Dockerfile |
 | 不把 `--cov` 扩到全仓 | 5 个模块零测试，扩范围会直接触发 fail-under 失败 |
 | 不配置任何生产部署、密钥、环境 | 无授权 |
 | 不改 `pytest.ini` / `.coveragerc` 现有口径 | 门禁阈值与豁免已在上一轮确立 |
