@@ -45,8 +45,12 @@ class _Msg:
 class _Model:
     def __init__(self, chunks: list[str] | None = None) -> None:
         self._chunks = chunks if chunks is not None else [REPORT_TEXT]
+        # 记录每次 astream 收到的提示词，供 R-12 断言「工具输出被拼进报告提示词」
+        self.prompts: list[str] = []
 
-    def astream(self, _prompt: str):
+    def astream(self, prompt: str):
+        self.prompts.append(prompt)
+
         async def _gen():
             for piece in self._chunks:
                 yield _Chunk(piece)
@@ -58,8 +62,11 @@ class _Agent:
     def __init__(self, messages=None, exc: Exception | None = None) -> None:
         self._messages = messages or []
         self._exc = exc
+        # 记录每次 ainvoke 的入参，供 R-11 断言 recursion_limit 与提示词内容
+        self.calls: list[tuple[dict, dict | None]] = []
 
-    async def ainvoke(self, *_a, **_k):
+    async def ainvoke(self, payload: dict, config: dict | None = None):
+        self.calls.append((payload, config))
         if self._exc:
             raise self._exc
         return {"messages": self._messages}
@@ -73,9 +80,17 @@ class _MCP:
         return []
 
 
-def _post(monkeypatch, agent: _Agent, model=None) -> str:
+def _post(monkeypatch, agent: _Agent, model=None, sink: dict | None = None) -> str:
+    # sink 用于捕获 create_react_agent 的入参，供 R-12 断言 model/tools 的绑定顺序
+    captured = sink if sink is not None else {}
+
+    def _make_agent(bound_model, tools):
+        captured["model"] = bound_model
+        captured["tools"] = tools
+        return agent
+
     monkeypatch.setattr(client_server, "MultiServerMCPClient", _MCP)
-    monkeypatch.setattr(client_server, "create_react_agent", lambda *_a, **_k: agent)
+    monkeypatch.setattr(client_server, "create_react_agent", _make_agent)
     monkeypatch.setattr(client_server, "model", model or _Model())
     with TestClient(client_server.app) as client:
         response = client.post("/research", json={"topic": "t", "depth": "shallow", "format": "markdown"})
@@ -278,3 +293,39 @@ def test_should_tolerate_scalar_tool_content_without_crashing(monkeypatch) -> No
     # Assert
     assert meta["report_complete"] is True
     assert meta["sources"] == []
+
+
+# ---------------------------------------------------------------- R-11、R-12
+
+
+def test_should_pass_recursion_limit_and_topic_to_agent(monkeypatch) -> None:
+    """R-11：agent 调用必须带 recursion_limit=10（曾设为 6 触发 GraphRecursionError）。"""
+    # Arrange
+    agent = _Agent([_Msg("https://example.com/a", "tool")])
+
+    # Act
+    _post(monkeypatch, agent)
+
+    # Assert
+    assert agent.calls, "agent 未被调用，说明请求未走到资料收集环节"
+    payload, config = agent.calls[0]
+    assert config == {"recursion_limit": 10}
+    assert "research the following topic: t" in payload["messages"]
+
+
+def test_should_bind_model_tools_and_inject_gathered_info_into_report_prompt(monkeypatch) -> None:
+    """R-12：create_react_agent 必须收到 (model, tools)，且报告提示词必须带上工具输出。"""
+    # Arrange
+    tool_url = "https://example.com/from-tool"
+    agent = _Agent([_Msg(tool_url, "tool")])
+    model = _Model()
+    sink: dict = {}
+
+    # Act
+    _post(monkeypatch, agent, model=model, sink=sink)
+
+    # Assert
+    assert sink["model"] is model
+    assert sink["tools"] == []
+    assert model.prompts, "报告提示词未被生成"
+    assert tool_url in model.prompts[-1]
