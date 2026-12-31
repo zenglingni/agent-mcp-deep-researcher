@@ -1,0 +1,11 @@
+# pip-audit allowlist — SDD-2027-004
+#
+# 作用：pip-audit 2.10.1 没有 severity 阈值参数，本文件是"仅高危阻断"口径的落地载体。
+# 格式：<漏洞ID>  # <放行理由>
+# 规则：
+#   1. 每行必须写理由；无理由的条目会被 pip_audit_gate.py 忽略（等同不放行）
+#   2. 仅收录「非高危」或「无修复版本且无法通过升级消除」的漏洞
+#   3. 新增条目必须在 PR 描述中说明，并按 spec.md Q-1 约定复核（只减不增为佳）
+#
+# 2026-12-31 基线：pip-audit -r requirements.txt 仅 1 条命中
+CVE-2026-137940  # pillow 13.0.0（docling 传递依赖）ImageMath 整除/取模触发硬件异常，GHSA-rr9w-vmjp-9cg9 评级 medium（非高危）；且 fix_versions 为空，当前无法通过升级消除

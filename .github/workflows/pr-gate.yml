@@ -5,8 +5,7 @@
 #   2. 阻塞项必须显式标红；禁止用 continue-on-error 静默吞掉失败
 #   3. 覆盖率沿用 pytest.ini 的 --cov=client_server --cov-fail-under=95，不在此处改口径
 #
-# 平台假设：GitHub Actions（远端为 github.com:zenglingni/agent-mcp-deep-researcher.git）。
-# 若最终选用其他平台，本文件需整体重写 —— 见 docs/maintenance/changes/20261231-ci-phase1/spec.md §7 待确认 Q1。
+# 平台：GitHub Actions（Q1 已于 2026-12-31 确认；仓库公开、托管 runner，Q2 同批确认）。
 name: pr-gate
 
 on:
@@ -20,11 +19,11 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PYTHON_VERSION: "3.11"  # 对齐 docker/Dockerfile.* 的 python:3.11-slim；与本地 3.12 的差异见 Q3
+  PYTHON_VERSION: "3.11"  # 对齐 docker/Dockerfile.* 的 python:3.11-slim（Q3 已确认统一 3.11）
 
 jobs:
   quality-gate:
-    runs-on: ubuntu-latest  # 是否有自托管 runner 待确认（Q2）
+    runs-on: ubuntu-latest  # 公开仓库 + 托管 runner（Q2 已确认）
     steps:
       - uses: actions/checkout@v4
 
@@ -43,11 +42,38 @@ jobs:
       - name: Verify dependency consistency
         run: python -m pip check
 
-      # ② 语法/导入级冒烟：Phase 1 用它顶替尚未引入的 lint（SDD-2027-004）
+      # ② 语法/导入级冒烟（8 个业务脚本）
       - name: Compile smoke (8 business scripts)
         run: |
           python -m compileall -q client_server.py graph.py research_server.py \
             streamlit_app.py search_api.py translate_api.py read_link.py use_browser.py
+
+      # ②-1 静态检查（SDD-2027-004）：口径见 ruff.toml，仅 F(pyflakes)+E9(语法)
+      #      必须用 `ruff check .` 而非显式路径：ruff 对显式路径不应用 extend-exclude，
+      #      写 `ruff check browser_use` 会绕过豁免并命中 vendored 代码
+      - name: Lint (ruff)
+        run: python -m ruff check .
+
+      # ②-2 静态类型（SDD-2027-004）：白名单模式，口径见 mypy.ini（仅 client_server.py）
+      - name: Type check (mypy)
+        run: python -m mypy
+
+      # ②-3 依赖漏洞审计（SDD-2027-004）
+      #      pip-audit 退出码语义（实测）：0=无漏洞、1=发现漏洞、≥2=执行失败（网络/解析）。
+      #      故不能用 pipefail 直连管道 —— 那会把"allowlist 已登记的漏洞"也判成失败；
+      #      也不能忽略退出码 —— 那会把执行失败静默吞掉。此处显式区分 1 与 ≥2。
+      - name: Dependency audit (pip-audit)
+        run: |
+          set +e
+          python -m pip_audit -r requirements.txt --format=json --timeout 120 > "$RUNNER_TEMP/audit.json"
+          status=$?
+          set -e
+          if [ "$status" -gt 1 ]; then
+            echo "pip-audit 执行失败（exit $status），门禁不允许静默通过"
+            cat "$RUNNER_TEMP/audit.json"
+            exit "$status"
+          fi
+          python .github/scripts/pip_audit_gate.py "$RUNNER_TEMP/audit.json"
 
       # ③ 全量单测 + 覆盖率（门禁参数在 pytest.ini addopts 内，勿重复追加 --cov）
       - name: Unit tests with coverage
@@ -73,7 +99,7 @@ jobs:
             echo "收集用例数低于基线 58，疑似用例被删除或移出收集范围"; exit 1
           fi
 
-      # ⑥ 制品归档（规则 7）；永久归档目标存储待确认（Q6）
+      # ⑥ 制品归档（规则 7）；Q6 已确认维持 artifact 90 天，不做永久归档
       - name: Upload reports
         if: always()
         uses: actions/upload-artifact@v4
