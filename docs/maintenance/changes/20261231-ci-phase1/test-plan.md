@@ -1,0 +1,65 @@
+# test-plan — SDD-2027-001 PR 门禁流水线（Phase 1）
+
+## 1. 用例矩阵
+
+| ID | 用例 | 类型 | 前置 | 步骤 | 预期 | 已执行 |
+| --- | --- | --- | --- | --- | --- | --- |
+| CI-T1 | YAML 可解析 | 静态 | `.venv` 内 PyYAML 可用 | 解析 `pr-gate.yml` | 无异常、含 `jobs.quality-gate` | ✅ 已执行（输出 `yaml OK`） |
+| CI-T2 | 默认门禁无回归 | 单元 | `.venv` 可用 | `pytest -q` | `56 passed, 2 deselected`，`client_server.py` 100% | ✅ 已执行 |
+| CI-T3 | 依赖文件可安装 | 依赖 | 干净 venv 或现有 venv | `pip install -r requirements-dev.txt` | exit 0 | **未验证**（避免污染现有 venv） |
+| CI-T4 | 依赖一致性 | 依赖 | 已安装 | `python -m pip check` | exit 0 | **未验证** |
+| CI-T5 | 收集数守卫 | 脚本 | 仓库根 | 复现 workflow ⑤ 的 shell 片段 | 输出 `collected tests: 58` | ✅ 已执行 |
+| CI-T6 | 语法冒烟 | 静态 | 仓库根 | `compileall -q` 8 脚本 | exit 0 | ✅ 已执行（历史多轮） |
+| CI-T7 | 密钥明文扫描 | 安全 | 仓库根 | 检索 `sk-` / `tvly-` | 0 命中 | ✅ 已执行 |
+| CI-T8 | 范围外文件未被改动 | 契约 | git 仓库 | `git status --porcelain` + `git diff` 三文件 | 仅新增预期文件 | ✅ 已执行 |
+| CI-T9 | 工作流真实运行 | 集成 | GitHub Actions + Q1/Q2 确认 | 触发 `quality-gate` | 全绿，artifacts 可下载 | **未验证（T15）** |
+| CI-T10 | 集成任务手动触发 | 集成 | secrets/vars 配置（Q7） | `workflow_dispatch` | 2 passed 或明确失败原因 | **未验证** |
+
+## 2. 无法自动化、必须手工的验证
+
+| 场景 | 手工步骤 | 证据 |
+| --- | --- | --- |
+| 首次 CI 运行 | 推送后在 Actions 页触发，逐 step 观察 | 运行链接 + 每步耗时截图 |
+| 分支保护规则 | 仓库 Settings → Branches → 要求 `pr-gate / quality-gate` 通过 | 设置页截图（**需仓库管理员权限**） |
+| Artifact 可下载 | 运行详情页下载 `reports-<run_id>` | 解压后确认含 `junit.xml`、`coverage.xml` |
+
+## 3. 外网依赖的降级验证
+
+| 外网依赖 | 降级方式 |
+| --- | --- |
+| GitHub Actions 不可用 | 本地等价命令（§5 验证命令）逐条手工执行，结果留档本文件 |
+| PyPI 不可达 | `pip install` 前置失败即中断，不允许跳过依赖校验 |
+| 集成环境不可达 | 集成任务不执行（仅手动触发），PR 门禁不受影响 |
+
+## 4. 未验证登记（不得视为通过）
+
+| ID | 内容 | 原因 | 解除条件 |
+| --- | --- | --- | --- |
+| CI-T3/T4 | 依赖安装与一致性 | 避免污染现有 `.venv` | 在 CI 或临时 venv 中执行 |
+| CI-T9 | 首次真实运行 | 无 GitHub Actions 执行权限/额度确认（Q1/Q2） | 平台侧触发一次并回填 |
+| CI-T10 | 集成任务 | secrets/vars 未配置（Q7） | 配置后手动触发 |
+| T15 | 首次真实 CI 验证 | 同上 | 同上 |
+
+## 5. 可执行验证命令（本地）
+
+```bash
+# 语法冒烟
+.venv/bin/python -m compileall -q client_server.py graph.py research_server.py \
+  streamlit_app.py search_api.py translate_api.py read_link.py use_browser.py
+
+# 默认门禁（期望 56 passed, 2 deselected；覆盖率 100%）
+.venv/bin/python -m pytest -q
+
+# 收集数守卫片段（期望 collected tests: 58 = 56 离线 + 2 集成，不扣除 marker deselect）
+count=$( .venv/bin/python -m pytest --collect-only -q 2>/dev/null \
+  | grep -oE '[0-9]+ tests collected' | grep -oE '^[0-9]+' | tail -1 ); echo "collected tests: ${count}"
+
+# 依赖一致性
+.venv/bin/python -m pip check
+
+# 密钥明文扫描（期望无输出）
+grep -rnE "sk-[A-Za-z0-9]{10,}|tvly-[A-Za-z0-9]" .github requirements-dev.txt || echo "no secret literal"
+
+# YAML 解析（若 PyYAML 可用）
+.venv/bin/python -c "import yaml;yaml.safe_load(open('.github/workflows/pr-gate.yml'));print('yaml OK')"
+```
