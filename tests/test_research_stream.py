@@ -73,10 +73,10 @@ class _MCP:
         return []
 
 
-def _post(monkeypatch, agent: _Agent) -> str:
+def _post(monkeypatch, agent: _Agent, model=None) -> str:
     monkeypatch.setattr(client_server, "MultiServerMCPClient", _MCP)
     monkeypatch.setattr(client_server, "create_react_agent", lambda *_a, **_k: agent)
-    monkeypatch.setattr(client_server, "model", _Model())
+    monkeypatch.setattr(client_server, "model", model or _Model())
     with TestClient(client_server.app) as client:
         response = client.post("/research", json={"topic": "t", "depth": "shallow", "format": "markdown"})
     assert response.status_code == 200
@@ -116,6 +116,20 @@ def test_error_branch_keeps_marker_and_flags_incomplete(monkeypatch) -> None:
     assert meta.get("error")
     assert "boom" in meta["error"]
     assert meta["sources"] == []
+
+
+def test_should_skip_empty_chunks_when_model_returns_blank_pieces(monkeypatch) -> None:
+    """R-10：模型返回 content 为空的块时应跳过，不污染正文，也不影响分帧协议。"""
+    # Arrange
+    tool_msg = _Msg("https://example.com/from-tool", "tool")
+    model = _Model(["", REPORT_TEXT, ""])
+
+    # Act
+    body, meta = _split_meta(_post(monkeypatch, _Agent([tool_msg]), model=model))
+
+    # Assert
+    assert meta["report_complete"] is True
+    assert body.strip() == REPORT_TEXT.strip()
 
 
 def test_empty_tool_output_does_not_crash(monkeypatch) -> None:
