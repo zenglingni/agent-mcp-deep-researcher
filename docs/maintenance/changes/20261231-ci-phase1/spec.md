@@ -30,7 +30,7 @@
 
 | 不做的事 | 原因 |
 | --- | --- |
-| 不引入 ruff / black / mypy / pip-audit | **Q4 已于 2026-12-31 授权新增 ruff / mypy / pip-audit**，但按"一个提交只做一件事"拆到独立变更 `20261231-ci-phase2`（SDD-2027-003）承接；本变更内仍保持阻塞状态 |
+| 不引入 ruff / black / mypy / pip-audit | **Q4 已于 2026-12-31 授权新增 ruff / mypy / pip-audit**，但按"一个提交只做一件事"拆到独立变更 `20261231-ci-phase2`（SDD-2027-004，与 workflow 注释中的预留编号一致）承接；本变更内仍保持阻塞状态 |
 | 不修改 `requirements.txt` | AGENTS.md §2.2 禁区；且本次变更不需要 |
 | ~~不修改任何 Dockerfile / docker-compose.yml~~ | 已于 2026-12-31 获授权执行（SDD-2027-002）：移除 `COPY .env`、新增 `Dockerfile.research`、compose 改为 `research-server` 并移除 `report-server`、新增 `.dockerignore`、删除两个引用了不存在源码的 Dockerfile |
 | 不把 `--cov` 扩到全仓 | 5 个模块零测试，扩范围会直接触发 fail-under 失败 |
@@ -62,7 +62,7 @@
 | Q1 | CI 平台是否确定为 GitHub Actions | 决定 workflow 语法与 secrets 机制 | **已确认：GitHub Actions**。现有 `pr-gate.yml` 语法无需重写 |
 | Q2 | 仓库私有/公开、Actions 额度、runner 类型 | 重型依赖安装耗时与额度 | **已确认：公开仓库 + `ubuntu-latest` 托管 runner**，Actions 分钟数不限量；`runs-on` 保持现状 |
 | Q3 | Python 统一方向：3.11（镜像）还是 3.12（本地） | 决定 CI matrix 与 lock 基线 | **已确认：统一 3.11**（对齐镜像），不引入 matrix；本地 3.12 仅开发用 |
-| Q4 | 是否授权新增 ruff / mypy / pip-audit 或用 Dependabot / CodeQL | 规则 4 中 3 个步骤的可行性 | **已确认：授权新增 ruff / mypy / pip-audit**；拆到 `20261231-ci-phase2`（SDD-2027-003）落地，本变更不引入 |
+| Q4 | 是否授权新增 ruff / mypy / pip-audit 或用 Dependabot / CodeQL | 规则 4 中 3 个步骤的可行性 | **已确认：授权新增 ruff / mypy / pip-audit**；拆到 `20261231-ci-phase2`（SDD-2027-004）落地，本变更不引入 |
 | Q5 | 是否授权修改 Dockerfile / compose（移除 `COPY .env`、处理缺失服务文件） | R1/R2 修复前提 | 已授权并完成（SDD-2027-002），见 `tasks.md` T16~T22 |
 | Q6 | 制品"永久归档"的目标存储 | 规则 7 的最终形态（当前仅 90 天 artifact） | **已确认：维持现状**——仅 Actions artifact，`retention-days: 90`，不做永久归档、不引入外部存储 |
 | Q7 | 集成测试环境来源（CI 内起 compose / 指向已有测试环境） | 高风险变更门禁能否自动化 | **仍待确认**（阻塞 CI-T10 解除条件） |
