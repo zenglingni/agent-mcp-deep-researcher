@@ -25,18 +25,34 @@
 | T19 | 各服务改 `env_file: .env`，移除 `.env` volume | compose 中不存在 `./.env:/app/.env` | T18 | [x] |
 | T20 | 新增 `.dockerignore` | 含 `.env`、`.git/`、`tests/`、`docs/` | — | [x] |
 | T21 | 删除 `Dockerfile.browser` / `Dockerfile.report` | 文件已不存在，且全仓无引用 | T18 | [x] |
-| T22 | 实际镜像构建与容器启动 | 构建：3 镜像全部成功（各 3.98GB）；启动：2/3 健康，`research-server` 缺 `posthog` 启动失败 | Docker daemon | [~] |
+| T22 | 实际镜像构建与容器启动 | 构建：3 镜像全部成功；启动：**3/3 健康**，容器间链路 `connect OK`，宿主 `/sse` 200 | Docker daemon | [x] |
 
-> T22 为**部分完成（2/3 服务健康）**，2026-12-31 实测：
-> - 构建：`docker compose build` exit 0，产出 `research-server` / `client-server` / `streamlit` 三个 3.98GB 镜像，共享同一 pip 层
-> - 通过项：`client-server` `/openapi.json` → **200**；`streamlit` `/` → **200**；镜像内 `/app` **无 `.env`**；
->   容器内 `BROWSER_SERVER_URL=http://research-server:8000/sse` 注入正确（`environment` 覆盖生效）
-> - 失败项：`research-server` `Exited (1)` —— `ModuleNotFoundError: No module named 'posthog'`
->   （`browser_use/telemetry/service.py` 直接 `from posthog import Posthog`，而 `requirements.txt` 从未声明该包；
->   本地 `.venv` 的 posthog 7.7.0 是 `browser-use`/`deepeval` 的间接依赖，容器内不存在）
->   → 8000 端口不可达，容器间链路（client-server → research-server:8000）DNS 解析失败，链路项未验证
-> - 解除条件：声明 `posthog` 依赖后重建 `research-server` 镜像重跑 `docker compose up -d`（见 `test-plan.md` CI-T13）
-> - 执行期环境事件：构建中宿主磁盘写满（仅剩 126Mi），containerd 报 `read-only file system`，三镜像层解包失败；
->   回收空间并重启 Docker Desktop 后镜像可正常运行（`docker run ... print('image-ok')` 通过），判定为环境问题而非编排缺陷
+> T22 **已于 2026-12-31 通过（3/3 服务健康）**，容器验证共暴露并修复 3 个缺陷，逐条如下：
+>
+> **缺陷 1：`ModuleNotFoundError: No module named 'posthog'`**
+> `browser_use/telemetry/service.py` 直接 `from posthog import Posthog`，而 `requirements.txt` 从未声明该包；
+> 本地 `.venv` 的 posthog 是 `browser-use`/`deepeval` 的间接依赖，容器内不存在 → `research-server` `Exited (1)`。
+> 修复：`7bd9834 fix(deps)` 在 `requirements.txt` 显式声明 `posthog`。
+>
+> **缺陷 2：构建期 `ReadTimeout` 中断**
+> pip 默认 `read timeout=15s`，弱网下下载 `nvidia_cufft` 时反复超时（伴随 `name resolution` 抖动），
+> 5 次重试耗尽后整层失败（`build_t22_v4.log` 第 566、574–579 行）。
+> 修复：`bbb0a68 fix(docker)` 三个 Dockerfile 的 pip 增加 `--timeout 120 --retries 10`。
+>
+> **缺陷 3：容器间链路 `ConnectionRefusedError [Errno 111]`**
+> `FastMCP(...)` 未传 host，默认绑 `127.0.0.1`（日志实证 `Uvicorn running on http://127.0.0.1:8000`），
+> 容器内仅自身可达，`client-server` 打 `research-server:8000` 必然被拒。
+> 修复：`12f63e5 fix(server)` 改为 `host=os.environ.get("MCP_HOST","127.0.0.1")`（默认值保持本机行为），
+> compose 为 research-server 注入 `MCP_HOST=0.0.0.0`。
+>
+> **最终验证结论（复测）**：`compose build` exit 0；三容器 `Up`；
+> `client-server /openapi.json` → **200**；`streamlit /` → **200**；
+> `research-server` 日志 `Uvicorn running on http://0.0.0.0:8000`；
+> 容器间 `client-server → research-server:8000` → **connect OK**；
+> 宿主 `18000/sse` → **200**；镜像内 `/app` **无 `.env`**；容器内 `import posthog` → **ok**。
+>
+> **执行期环境事件（已处理，非编排缺陷）**：构建中宿主磁盘两次写满（最低剩 117Mi），
+> containerd 报 `read-only file system`，镜像层解包失败；清理 Docker 数据（Build Cache 曾积至 23.99GB）
+> 并重启 Docker Desktop 后，磁盘恢复 64Gi，构建正常完成。
 > T15 已于 2026-12-31 通过：push `5445ae8` 触发 run `52976670415`，`quality-gate` 的 8 个业务步骤全部
 > `success`（21:53:16 → 21:56:24，约 3 分 08 秒），`integration-smoke` 按设计 `skipped`（非 `workflow_dispatch`）。

@@ -16,7 +16,7 @@
 | CI-T10 | 集成任务手动触发 | 集成 | secrets/vars 配置（Q7） | `workflow_dispatch` | 2 passed 或明确失败原因 | **未验证** |
 | CI-T11 | compose 静态校验 | 配置 | Docker CLI（不需 daemon） | `docker compose config -q` | exit 0，服务数为 3 | ✅ 已执行（`compose config OK`） |
 | CI-T12 | 镜像内无 `.env` | 安全 | 仓库 | `grep -rn "COPY .env" docker/` | 仅注释命中，无实际指令 | ✅ 已执行 |
-| CI-T13 | 实际构建与启动 | 集成 | Docker daemon | `docker compose build` / `up -d` | 三镜像构建成功、容器健康 | **已执行，失败（2/3）**：构建 exit 0（3 × 3.98GB）；`client-server` `/openapi.json` 200、`streamlit` 200、镜像内无 `.env`；`research-server` `Exited (1)` — `ModuleNotFoundError: No module named 'posthog'`（2026-12-31） |
+| CI-T13 | 实际构建与启动 | 集成 | Docker daemon | `docker compose build` / `up -d` | 三镜像构建成功、容器健康 | ✅ **已执行，通过（3/3）**：构建 exit 0；三容器 `Up`；`client-server` `/openapi.json` **200**、`streamlit` **200**、镜像内无 `.env`、容器内 `import posthog` **ok**、`research-server` 监听 `0.0.0.0:8000`、容器间 **connect OK**、宿主 `18000/sse` **200**（2026-12-31 复测） |
 | CI-T14 | 默认门禁无回归（改 Docker 后复跑） | 单元 | `.venv` | `pytest -q` | 56 passed, 2 deselected | ✅ 已执行 |
 
 ## 2. 无法自动化、必须手工的验证
@@ -40,7 +40,7 @@
 | ID | 内容 | 原因 | 解除条件 |
 | --- | --- | --- | --- |
 | CI-T10 | 集成任务 | secrets/vars 未配置（Q7） | 配置后手动触发 |
-| CI-T13 | 实际镜像构建与容器启动（仅 `research-server` 未达标） | 容器内缺 `posthog`（vendored `browser_use` 的隐式依赖未在 `requirements.txt` 声明），容器启动即 `ModuleNotFoundError` | 声明 `posthog` 依赖 → 重建 `research-server` 镜像 → 重跑 `docker compose up -d`，验证 8000 端口可达且 client-server → research-server 链路连通 |
+| CI-T13 | ~~实际镜像构建与容器启动（仅 `research-server` 未达标）~~ **已解除** | 依次修复三个缺陷：① 容器内缺 `posthog`（`7bd9834`）；② pip 默认 15s 超时致构建中断（`bbb0a68`）；③ `FastMCP` 默认绑 `127.0.0.1` 致容器间链路被拒（`12f63e5`） | 已完成：复测 3/3 服务健康、容器间 `connect OK`、宿主 `18000/sse` 200 |
 
 ## 5. 可执行验证命令（本地）
 

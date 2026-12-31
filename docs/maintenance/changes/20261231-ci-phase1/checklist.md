@@ -26,7 +26,7 @@
 | 全量单元测试 | ✅ 已配置 | `pytest -q`（56 条） |
 | 覆盖率统计 | ✅ 已配置 | addopts + 显式 `--fail-under=95` |
 | 第三方漏洞扫描 | ⏸ 阻塞 | 需 pip-audit / Dependabot（Q4） |
-| 制品构建验证 | ❌ 失败（2/3 服务） | 2026-12-31 实测：`docker compose build` exit 0（3 × 3.98GB）；`client-server` `/openapi.json` 200、`streamlit` 200、镜像内无 `.env`、`BROWSER_SERVER_URL` 注入正确；`research-server` `Exited (1)` — `ModuleNotFoundError: No module named 'posthog'`（`requirements.txt` 未声明）。解除条件见 `test-plan.md` CI-T13 |
+| 制品构建验证 | ✅ 通过（3/3 服务） | 2026-12-31 复测：`docker compose build` exit 0；三容器 `Up`；`client-server` `/openapi.json` **200**、`streamlit` **200**、镜像内无 `.env`、容器内 `import posthog` **ok**、`research-server` 监听 `0.0.0.0:8000`、容器间 **connect OK**、宿主 `18000/sse` **200**。修复链见 `tasks.md` T22 的三个缺陷 |
 
 ## 4. 覆盖率三重策略
 
