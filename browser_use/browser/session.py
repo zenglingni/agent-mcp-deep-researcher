@@ -824,7 +824,7 @@ class BrowserSession(BaseModel):
 					async with asyncio.timeout(10):  # Reduced timeout from 30s to 10s
 						try:
 							self.browser_context = await self.playwright.chromium.launch_persistent_context(
-								**self.browser_profile.kwargs_for_launch_persistent_context().model_dump()
+								**self.browser_profile.kwargs_for_launch_persistent_context().model_dump(exclude={'devtools'})
 							)
 						except Exception as e:
 							# Re-raise if not a timeout
@@ -840,7 +840,7 @@ class BrowserSession(BaseModel):
 					# Retry the operation with the new playwright instance
 					async with asyncio.timeout(10):
 						self.browser_context = await self.playwright.chromium.launch_persistent_context(
-							**self.browser_profile.kwargs_for_launch_persistent_context().model_dump()
+							**self.browser_profile.kwargs_for_launch_persistent_context().model_dump(exclude={'devtools'})
 						)
 				except Exception as e:
 					# show a nice logger hint explaining what went wrong with the user_data_dir
