@@ -26,7 +26,7 @@
 | 全量单元测试 | ✅ 已配置 | `pytest -q`（56 条） |
 | 覆盖率统计 | ✅ 已配置 | addopts + 显式 `--fail-under=95` |
 | 第三方漏洞扫描 | ⏸ 阻塞 | 需 pip-audit / Dependabot（Q4） |
-| 制品构建验证 | 🟡 构建通过、启动未验证 | 2026-12-31 实测 `docker compose build` exit 0，产出 3 个 3.98GB 镜像；容器启动被磁盘耗尽阻塞（宿主剩 126MB，daemon 报 `read-only file system`），解除条件＝清理磁盘后 `docker compose up -d` |
+| 制品构建验证 | ❌ 失败（2/3 服务） | 2026-12-31 实测：`docker compose build` exit 0（3 × 3.98GB）；`client-server` `/openapi.json` 200、`streamlit` 200、镜像内无 `.env`、`BROWSER_SERVER_URL` 注入正确；`research-server` `Exited (1)` — `ModuleNotFoundError: No module named 'posthog'`（`requirements.txt` 未声明）。解除条件见 `test-plan.md` CI-T13 |
 
 ## 4. 覆盖率三重策略
 
@@ -60,6 +60,7 @@
 | 制品仅保留 90 天，非"永久归档" | P3 | Q6 确认存储后补 |
 | 分支保护需管理员手动开启，否则门禁可被绕过 | P2 | release.md §3 第 4 步 |
 | 流水线不覆盖 lint/type/security，规则 4 未全量满足 | P2 | Q4 决策后进 Phase 2 |
+| `research-server` 镜像缺 `posthog`，容器内 MCP 服务无法启动 | P1 | `requirements.txt` / 镜像需声明该隐式依赖（需授权），否则 compose 部署链路不可用；未修复前**禁止**按 `release.md` 上容器部署 |
 
 ## 7. 提交纪律自查
 

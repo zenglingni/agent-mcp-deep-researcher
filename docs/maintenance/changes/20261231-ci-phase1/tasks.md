@@ -25,10 +25,18 @@
 | T19 | 各服务改 `env_file: .env`，移除 `.env` volume | compose 中不存在 `./.env:/app/.env` | T18 | [x] |
 | T20 | 新增 `.dockerignore` | 含 `.env`、`.git/`、`tests/`、`docs/` | — | [x] |
 | T21 | 删除 `Dockerfile.browser` / `Dockerfile.report` | 文件已不存在，且全仓无引用 | T18 | [x] |
-| T22 | 实际镜像构建与容器启动 | 构建：3 镜像全部成功（各 3.98GB）；启动：未验证 | Docker daemon + ≥15GB 磁盘 | [~] |
+| T22 | 实际镜像构建与容器启动 | 构建：3 镜像全部成功（各 3.98GB）；启动：2/3 健康，`research-server` 缺 `posthog` 启动失败 | Docker daemon | [~] |
 
-> T22 为**部分完成**：`docker compose build` 实测 exit 0，产出 `research-server` / `client-server` / `streamlit`
-> 三个 3.98GB 镜像；容器启动被**磁盘耗尽**阻塞（宿主仅剩 126MB，daemon 报 `write ...: read-only file system`），
-> 解除条件＝清理磁盘后执行 `docker compose up -d`。
+> T22 为**部分完成（2/3 服务健康）**，2026-12-31 实测：
+> - 构建：`docker compose build` exit 0，产出 `research-server` / `client-server` / `streamlit` 三个 3.98GB 镜像，共享同一 pip 层
+> - 通过项：`client-server` `/openapi.json` → **200**；`streamlit` `/` → **200**；镜像内 `/app` **无 `.env`**；
+>   容器内 `BROWSER_SERVER_URL=http://research-server:8000/sse` 注入正确（`environment` 覆盖生效）
+> - 失败项：`research-server` `Exited (1)` —— `ModuleNotFoundError: No module named 'posthog'`
+>   （`browser_use/telemetry/service.py` 直接 `from posthog import Posthog`，而 `requirements.txt` 从未声明该包；
+>   本地 `.venv` 的 posthog 7.7.0 是 `browser-use`/`deepeval` 的间接依赖，容器内不存在）
+>   → 8000 端口不可达，容器间链路（client-server → research-server:8000）DNS 解析失败，链路项未验证
+> - 解除条件：声明 `posthog` 依赖后重建 `research-server` 镜像重跑 `docker compose up -d`（见 `test-plan.md` CI-T13）
+> - 执行期环境事件：构建中宿主磁盘写满（仅剩 126Mi），containerd 报 `read-only file system`，三镜像层解包失败；
+>   回收空间并重启 Docker Desktop 后镜像可正常运行（`docker run ... print('image-ok')` 通过），判定为环境问题而非编排缺陷
 > T15 已于 2026-12-31 通过：push `5445ae8` 触发 run `52976670415`，`quality-gate` 的 8 个业务步骤全部
 > `success`（21:53:16 → 21:56:24，约 3 分 08 秒），`integration-smoke` 按设计 `skipped`（非 `workflow_dispatch`）。
