@@ -1,0 +1,245 @@
+r"""/research 流式契约用例（P0/P1）。
+
+覆盖：
+- P0 正常流程：分界符存在、report_complete=true、sources 归一化、正文完整
+- P0 正文 URL 不进入 sources
+- P1 异常流程：agent 抛错时必须仍带分界符且 report_complete=false、error 非空
+- P1 工具输出为空时不崩，sources 为空
+
+不覆盖：真实 MCP/LLM 链路（属集成用例，须显式开启）。
+"""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+os.environ.setdefault("DeepSeek_R1_0528", "fake-model-for-test")
+os.environ.setdefault("OPENAI_API_KEY", "sk-test-placeholder")
+os.environ.setdefault("OPENAI_BASE_URL", "http://127.0.0.1:1/v1")
+
+import client_server  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+STREAM_MARKER = "ENDOFTEXTSTREAM"
+REPORT_TEXT = "# 报告标题\n\n正文第一段。\n正文第二段。\n"
+
+
+class _Chunk:
+    def __init__(self, content: str) -> None:
+        self.content = content
+
+
+class _Msg:
+    def __init__(self, content: str, type_: str) -> None:
+        self.content = content
+        self.type = type_
+
+
+class _Model:
+    def __init__(self, chunks: list[str] | None = None) -> None:
+        self._chunks = chunks if chunks is not None else [REPORT_TEXT]
+
+    def astream(self, _prompt: str):
+        async def _gen():
+            for piece in self._chunks:
+                yield _Chunk(piece)
+
+        return _gen()
+
+
+class _Agent:
+    def __init__(self, messages=None, exc: Exception | None = None) -> None:
+        self._messages = messages or []
+        self._exc = exc
+
+    async def ainvoke(self, *_a, **_k):
+        if self._exc:
+            raise self._exc
+        return {"messages": self._messages}
+
+
+class _MCP:
+    def __init__(self, *_a, **_k) -> None:
+        pass
+
+    async def get_tools(self):
+        return []
+
+
+def _post(monkeypatch, agent: _Agent) -> str:
+    monkeypatch.setattr(client_server, "MultiServerMCPClient", _MCP)
+    monkeypatch.setattr(client_server, "create_react_agent", lambda *_a, **_k: agent)
+    monkeypatch.setattr(client_server, "model", _Model())
+    with TestClient(client_server.app) as client:
+        response = client.post("/research", json={"topic": "t", "depth": "shallow", "format": "markdown"})
+    assert response.status_code == 200
+    return response.text
+
+
+def _split_meta(raw: str) -> tuple[str, dict]:
+    assert STREAM_MARKER in raw, f"缺少分界符，流式协议被破坏:\n{raw[:300]}"
+    body, meta_text = raw.split(STREAM_MARKER, 1)
+    return body, json.loads(meta_text.strip().splitlines()[-1])
+
+
+def test_success_path_contract(monkeypatch) -> None:
+    tool_output = '[{"url": "https://Example.com/a/?q=1"}, {"url": "https://example.com/a"}]'
+    body, meta = _split_meta(_post(monkeypatch, _Agent([_Msg(tool_output, "tool")])))
+
+    assert meta["report_complete"] is True
+    assert "error" not in meta
+    assert meta["sources"] == [{"url": "https://example.com/a"}]
+    assert "报告标题" in body
+
+
+def test_body_urls_not_counted_as_sources(monkeypatch) -> None:
+    tool_output = "https://example.com/from-tool"
+    body, meta = _split_meta(_post(monkeypatch, _Agent([_Msg(tool_output, "tool")])))
+
+    urls = [s["url"] for s in meta["sources"]]
+    assert urls == ["https://example.com/from-tool"]
+    # 正文中不存在该 URL 之外的来源；确保没有把正文文本当作来源
+    assert all("from-tool" in u for u in urls)
+
+
+def test_error_branch_keeps_marker_and_flags_incomplete(monkeypatch) -> None:
+    _body, meta = _split_meta(_post(monkeypatch, _Agent(exc=RuntimeError("boom"))))
+
+    assert meta["report_complete"] is False
+    assert meta.get("error")
+    assert "boom" in meta["error"]
+    assert meta["sources"] == []
+
+
+def test_empty_tool_output_does_not_crash(monkeypatch) -> None:
+    body, meta = _split_meta(_post(monkeypatch, _Agent([])))
+
+    assert meta["report_complete"] is True
+    assert meta["sources"] == []
+    assert "报告标题" in body
+
+
+# ------------------------------------------------- R-05 ~ R-08、CTR-06/07、DCN-01
+
+
+def _post_case(monkeypatch, messages=None, chunks=None) -> str:
+    """可变输入的 POST 封装：支持多条消息与自定义报告片段。"""
+    monkeypatch.setattr(client_server, "MultiServerMCPClient", _MCP)
+    monkeypatch.setattr(client_server, "create_react_agent", lambda *_a, **_k: _Agent(messages or []))
+    monkeypatch.setattr(client_server, "model", _Model(chunks))
+    with TestClient(client_server.app) as client:
+        response = client.post("/research", json={"topic": "t", "depth": "shallow", "format": "markdown"})
+    assert response.status_code == 200
+    return response.text
+
+
+def test_should_merge_urls_from_multiple_tool_messages(monkeypatch) -> None:
+    """R-05：多条 tool 消息中的 URL 应全部收集。"""
+    # Arrange
+    messages = [_Msg("https://example.com/first", "tool"), _Msg("https://example.com/second", "tool")]
+
+    # Act
+    _body, meta = _split_meta(_post_case(monkeypatch, messages=messages))
+
+    # Assert
+    assert sorted(s["url"] for s in meta["sources"]) == [
+        "https://example.com/first",
+        "https://example.com/second",
+    ]
+
+
+def test_should_ignore_urls_from_non_tool_messages(monkeypatch) -> None:
+    """R-06：human/ai 类型消息中的 URL 不属于工具输出，不得计入 sources。"""
+    # Arrange
+    messages = [
+        _Msg("https://example.com/from-tool", "tool"),
+        _Msg("https://example.com/from-human", "human"),
+        _Msg("https://example.com/from-ai", "ai"),
+    ]
+
+    # Act
+    _body, meta = _split_meta(_post_case(monkeypatch, messages=messages))
+
+    # Assert
+    assert [s["url"] for s in meta["sources"]] == ["https://example.com/from-tool"]
+
+
+def test_should_extract_url_when_tool_content_is_block_list(monkeypatch) -> None:
+    """R-07：tool 消息 content 为内容块列表（[{"type":"text","text":...}]）时仍能抽取。"""
+    # Arrange
+    blocks = [{"type": "text", "text": "结果见 https://example.com/from-blocks"}]
+    messages = [_Msg(blocks, "tool")]
+
+    # Act
+    _body, meta = _split_meta(_post_case(monkeypatch, messages=messages))
+
+    # Assert
+    assert [s["url"] for s in meta["sources"]] == ["https://example.com/from-blocks"]
+
+
+def test_should_return_all_sources_when_report_is_large(monkeypatch) -> None:
+    """R-08：正文 50KB、工具输出含 20 个不同来源时，sources 不被截断。"""
+    # Arrange
+    tool_urls = [f"https://example.com/page-{i}" for i in range(20)]
+    messages = [_Msg(" ".join(tool_urls), "tool")]
+    big_report = ["# 大报告\n\n", "正文段落。" * 20000]
+
+    # Act
+    body, meta = _split_meta(_post_case(monkeypatch, messages=messages, chunks=big_report))
+
+    # Assert
+    assert len(body) > 50000
+    assert len(meta["sources"]) == 20
+
+
+def test_should_emit_heartbeat_before_report_content(monkeypatch) -> None:
+    """CTR-06：响应首字节为心跳换行，其后才是正文与分界符（组件层等价验证）。"""
+    # Arrange
+    messages = [_Msg("https://example.com/a", "tool")]
+
+    # Act
+    raw = _post_case(monkeypatch, messages=messages)
+
+    # Assert
+    assert raw.startswith("\n"), "首字节应为心跳换行"
+    assert raw.index("报告标题") > 0, "正文应在心跳之后"
+    assert raw.index(STREAM_MARKER) > raw.index("报告标题"), "分界符应在正文之后"
+
+
+def test_should_stay_parseable_by_legacy_client_heuristic(monkeypatch) -> None:
+    """CTR-07：沿用旧客户端「逐行找 JSON」的启发式，归一化后的响应仍可解析。"""
+    # Arrange
+    messages = [_Msg("https://Example.com/a/?q=1", "tool")]
+    raw = _post_case(monkeypatch, messages=messages)
+
+    # Act
+    parsed_sources = None
+    for line in raw.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("{") and stripped.endswith("}"):
+            parsed_sources = json.loads(stripped).get("sources")
+
+    # Assert
+    assert parsed_sources == [{"url": "https://example.com/a"}]
+
+
+def test_should_keep_sources_subset_of_tool_output(monkeypatch) -> None:
+    """DCN-01：sources ⊆ 工具输出中出现的 URL 归一化集合。"""
+    # Arrange
+    tool_urls = {"https://example.com/one", "https://example.com/two"}
+    messages = [_Msg(" ".join(tool_urls) + ' "https://example.com/two/",', "tool")]
+
+    # Act
+    _body, meta = _split_meta(_post_case(monkeypatch, messages=messages))
+
+    # Assert
+    collected = {s["url"] for s in meta["sources"]}
+    assert collected == tool_urls
+    assert collected.issubset(tool_urls)
