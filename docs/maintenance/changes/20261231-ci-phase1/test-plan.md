@@ -6,13 +6,13 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | CI-T1 | YAML 可解析 | 静态 | `.venv` 内 PyYAML 可用 | 解析 `pr-gate.yml` | 无异常、含 `jobs.quality-gate` | ✅ 已执行（输出 `yaml OK`） |
 | CI-T2 | 默认门禁无回归 | 单元 | `.venv` 可用 | `pytest -q` | `56 passed, 2 deselected`，`client_server.py` 100% | ✅ 已执行 |
-| CI-T3 | 依赖文件可安装 | 依赖 | 干净 venv 或现有 venv | `pip install -r requirements-dev.txt` | exit 0 | **未验证**（避免污染现有 venv） |
-| CI-T4 | 依赖一致性 | 依赖 | 已安装 | `python -m pip check` | exit 0 | **未验证** |
+| CI-T3 | 依赖文件可安装 | 依赖 | 干净 venv 或现有 venv | `pip install -r requirements-dev.txt` | exit 0 | ✅ 已执行（CI run `52976670415` step 4 `Install dependencies` success） |
+| CI-T4 | 依赖一致性 | 依赖 | 已安装 | `python -m pip check` | exit 0 | ✅ 已执行（同 run step 5 `Verify dependency consistency` success） |
 | CI-T5 | 收集数守卫 | 脚本 | 仓库根 | 复现 workflow ⑤ 的 shell 片段 | 输出 `collected tests: 58` | ✅ 已执行 |
 | CI-T6 | 语法冒烟 | 静态 | 仓库根 | `compileall -q` 8 脚本 | exit 0 | ✅ 已执行（历史多轮） |
 | CI-T7 | 密钥明文扫描 | 安全 | 仓库根 | 检索 `sk-` / `tvly-` | 0 命中 | ✅ 已执行 |
 | CI-T8 | 范围外文件未被改动 | 契约 | git 仓库 | `git status --porcelain` + `git diff` 三文件 | 仅新增预期文件 | ✅ 已执行 |
-| CI-T9 | 工作流真实运行 | 集成 | GitHub Actions + Q1/Q2 确认 | 触发 `quality-gate` | 全绿，artifacts 可下载 | **未验证（T15）** |
+| CI-T9 | 工作流真实运行 | 集成 | GitHub Actions + Q1/Q2 确认 | 触发 `quality-gate` | 全绿，artifacts 可下载 | ✅ 已执行（run `52976670415`：8 步全 success，step 10 `Upload reports` success） |
 | CI-T10 | 集成任务手动触发 | 集成 | secrets/vars 配置（Q7） | `workflow_dispatch` | 2 passed 或明确失败原因 | **未验证** |
 | CI-T11 | compose 静态校验 | 配置 | Docker CLI（不需 daemon） | `docker compose config -q` | exit 0，服务数为 3 | ✅ 已执行（`compose config OK`） |
 | CI-T12 | 镜像内无 `.env` | 安全 | 仓库 | `grep -rn "COPY .env" docker/` | 仅注释命中，无实际指令 | ✅ 已执行 |
@@ -23,7 +23,7 @@
 
 | 场景 | 手工步骤 | 证据 |
 | --- | --- | --- |
-| 首次 CI 运行 | 推送后在 Actions 页触发，逐 step 观察 | 运行链接 + 每步耗时截图 |
+| 首次 CI 运行 | 推送后在 Actions 页触发，逐 step 观察 | ✅ 已完成：run `52976670415`（commit `5445ae8`），API 查得 8 个业务 step 全 `success`，起止 21:53:16→21:56:24 |
 | 分支保护规则 | 仓库 Settings → Branches → 要求 `pr-gate / quality-gate` 通过 | 设置页截图（**需仓库管理员权限**） |
 | Artifact 可下载 | 运行详情页下载 `reports-<run_id>` | 解压后确认含 `junit.xml`、`coverage.xml` |
 
@@ -39,11 +39,8 @@
 
 | ID | 内容 | 原因 | 解除条件 |
 | --- | --- | --- | --- |
-| CI-T3/T4 | 依赖安装与一致性 | 避免污染现有 `.venv` | 在 CI 或临时 venv 中执行 |
-| CI-T9 | 首次真实运行 | 无 GitHub Actions 执行权限/额度确认（Q1/Q2） | 平台侧触发一次并回填 |
 | CI-T10 | 集成任务 | secrets/vars 未配置（Q7） | 配置后手动触发 |
-| CI-T13 | 实际镜像构建与容器启动 | Docker daemon 未运行 | 启动 Docker 后执行 `docker compose up --build` |
-| T15 | 首次真实 CI 验证 | 同上 | 同上 |
+| CI-T13 | 实际镜像构建与容器启动 | 首次执行时 Docker daemon 未运行 | 启动 Docker 后执行 `docker compose up --build` |
 
 ## 5. 可执行验证命令（本地）
 
