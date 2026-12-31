@@ -158,17 +158,17 @@ docs/maintenance/
 
 > `pytest --collect-only` 输出 "no tests collected" 时**不得视为通过**，那说明用例没被收集到。
 
-**尚未生效的门禁：集成用例（2026-12-31 取证，不得计入"已通过"）**
+**集成用例（真实链路，默认不执行）**
 
 ```bash
 # --no-cov 是必须的，否则 0 覆盖率会触发 fail-under 直接失败
 .venv/bin/python -m pytest -q -m integration --no-cov
 ```
 
-- 现状：`tests/` 下 **0 条** `integration` 标记用例；上述命令实测输出 `43 deselected`、**exit=5**（no tests collected）。
-- 判定：该命令**不构成任何保护**，且 **exit=5 必须判为失败**，不得当作"通过"写进任何验收结论。
-- 用例清单：见 [test-plan.md](docs/maintenance/changes/20261231-fix-sources/test-plan.md) §2.4 的 INT-01~INT-09。
-- 过渡要求：在至少 1 条真实集成用例落地前，发布前必须人工执行 test-plan §10 的真实端到端步骤，并把结果留档到 `test-report.md`。
+- 现状：`tests/test_integration_smoke.py` **2 条**，覆盖 INT-02（MCP 工具集不变）与 INT-04（真实出报告）最小面；默认被 `-m "not integration"` 排除，不影响离线门禁与覆盖率。2026-12-31 实测 `2 passed in 30.60s`。
+- 判定口径：前置条件（API/MCP 可达、凭据有效）不满足时**直接 fail，禁止用 skip**——skip 会让退出码变绿，重演"门禁看起来存在、实际是空"。**exit=5（no tests collected）同样判为失败**。
+- 仍未实现：INT-01/03/05~09（三服务探活、Tavily 单点、sources 质量、性能、降级、402/401、并发），缺口登记在 [test-plan.md](docs/maintenance/changes/20261231-fix-sources/test-plan.md) §10.7。
+- **环境陷阱（已踩过）**：部署中的服务可能跑的是旧代码。2026-12-31 首次集成跑红，根因是 8089 上的进程启动于 18:43，早于 D7/D8/D9 修复提交（20:29）。**验证前必须确认服务重启时间晚于目标提交**，否则结果无效。
 
 **覆盖率门禁（硬性，配置在 `pytest.ini` + `.coveragerc`）**
 
@@ -195,7 +195,7 @@ docs/maintenance/
 
 - 禁止用 `# pragma: no cover` 掩盖**业务分支**；豁免只能走 `.coveragerc` 并附理由
 - 禁止为过阈值而删除断言、把精确断言放宽为 `in`、改成"不抛异常即通过"、或把用例标 `skip`
-- 覆盖率达标不能替代集成验证：真实链路的保护本应由 `pytest -m integration` 承担，但该门禁**当前为空**（0 条用例，实测 `43 deselected`、exit=5）。在 INT-01~09 落地前，任何"已有集成保护"的表述都不成立
+- 覆盖率达标不能替代集成验证：真实链路的保护由 `pytest -m integration` 承担，当前已落地 2 条冒烟（INT-02/INT-04 最小面）。INT-01/03/05~09 仍未实现，不得声称"集成链路已被完整覆盖"
 
 ---
 

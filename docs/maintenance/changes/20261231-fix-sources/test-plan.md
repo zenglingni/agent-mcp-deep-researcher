@@ -117,9 +117,9 @@
 | ID | 标题 | 优先级 | 层级 | 前置 | 数据 | 步骤 | 预期 | 断言 | 清理 | 自动化 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | INT-01 | 三服务健康 | **P0** | 集成 | 8000/8089/8501 已启动 | 无 | 4 个探活请求 | `200/200/200/ok` | HTTP 码与 body | 停服务 | 🟡 |
-| INT-02 | MCP 工具集不变 | **P0** | 集成 | 8000 可用 | 无 | `get_tools()` | 8 个且名称一致 | 集合相等 | 无 | 🟡 |
+| INT-02 | MCP 工具集不变 | **P0** | 集成 | 8000 可用 | 无 | `get_tools()` | 8 个且名称一致 | 集合相等 | 无 | ✅（集成冒烟） |
 | INT-03 | Tavily 检索可用 | **P0** | 集成 | 有效 `TAVILY_API_KEY` | 固定 query | 调 `search_by_api` | 200、<10s | 字节数、耗时 | 无 | 🟡 |
-| INT-04 | 真实 `/research` 出报告 | **P0** | 集成 | 三服务 + 额度 | 固定 topic | POST 并解析 | `error`=0、分界符=1、`report_complete=true`、正文>3000 | 6 项指标 | 无 | 🟡 |
+| INT-04 | 真实 `/research` 出报告 | **P0** | 集成 | 三服务 + 额度 | 固定 topic | POST 并解析 | `error`=0、分界符=1、`report_complete=true`、正文>3000 | 6 项指标 | 无 | ✅（集成冒烟，最小面） |
 | INT-05 | 真实 sources 质量 | **P0** | 集成 | INT-04 产物 | 同上 | 统计 sources | 无标点、无重复、无正文专有 URL、条数 ≈ 真实来源 | 4 项 | 无 | 🟡 |
 | INT-06 | 真实链路性能 | **P0** | 集成 | 同上 | 同上 | `date +%s` 计时 | <300s（基线 39s） | 耗时阈值 | 无 | 🟡 |
 | INT-07 | MCP 不可达降级 | P1 | 集成 | 8000 停止 | 同上 | POST | 异常分支、`report_complete=false` | 结构断言 | 恢复 8000 | 🟡 |
@@ -462,8 +462,27 @@ compileall OK
 | Nit 弱断言与恒真断言 | Nit | `strip()` 改为精确三段结构；删除恒真 `issubset` | `e5848e6` | R-10、DCN-01 收紧 |
 | m-6 覆盖率豁免口径过宽 | Minor | `.coveragerc` 移除 `raise NotImplementedError` | `e5848e6` | — |
 
-**明确保留的缺口（不在本轮处理）**：
-1. 集成用例仍为 0 条（INT-01~09 未实现，`pytest -m integration` exit=5）；
+**明确保留的缺口**：
+1. 集成用例仅 2 条（INT-02/INT-04 最小面），INT-01/03/05~09 仍未实现；
 2. 覆盖率统计范围未扩到全仓（5 个模块零测试，扩范围会触发 fail-under 失败，属独立立项）；
 3. CI 接入（AGENTS.md §2.2 禁止 AI 改动 CI）；
 4. `tests/conftest.py` 去重（纯重构，收益低于回归风险）。
+
+### 10.8 集成冒烟落地与「旧进程」陷阱（2026-12-31 第四轮）
+
+新增 `tests/test_integration_smoke.py`：模块级 `pytestmark = pytest.mark.integration`，默认被 `-m "not integration"` 排除，不影响 56 条离线用例与覆盖率门禁。
+
+| 用例 | 覆盖 | 关键断言 |
+| --- | --- | --- |
+| `test_should_discover_all_mcp_tools` | INT-02 | MCP 工具名集合精确等于 8 个预期名，缺失与多出分别报告 |
+| `test_should_generate_real_report` | INT-04 最小面 | 分界符恰好 1 个、`report_complete=true`、无 `error`、正文 >3000、sources 非空且唯一、均为 http(s)、无尾部标点 |
+
+前置不满足时调用 `pytest.fail` 给出可操作提示，**不使用 skip**（skip 会让退出码变绿）。
+
+实测：
+- 默认门禁：`56 passed, 2 deselected`，`client_server.py` 仍 100%。
+- 集成：`INTEGRATION_API_URL=http://127.0.0.1:8095 pytest -q -m integration --no-cov` → **2 passed in 30.60s**。
+
+**首次运行曾红（重要发现，非代码缺陷）**：直接对 8089 跑时失败于 `sources` 残留 `#changelog)`。根因是环境——8089 上的 uvicorn 进程启动于 `18:43:22`，早于 D7/D8/D9 修复提交 `0ace955`（`20:29:31`），跑的是旧代码；用当前仓库代码复算同一 URL 得到 `https://docs.python.org/ja/dev/whatsnew/3.12.html/changelog.html`（已剥离 fragment 与 `)`）。改用 8095 以当前代码起服务后转绿。
+
+→ 结论：**验证前必须确认服务重启时间晚于目标提交**，否则结果无效。该坑此前已多次出现（8000 端口僵死进程），已写入 AGENTS.md §4 集成小节。
