@@ -100,10 +100,11 @@ async def research(request: ResearchRequest):
             {depth_instructions.get(request.depth, depth_instructions["medium"])}
             
             Please follow these steps:
-            1. According to the user query, choose the best tool to Search the web data for relevant information, tools to choose: `web_search`(for search general information), `search_arxiv`(for search in arxiv papers), `search_by_api`(for search in specific api)
-            2. Browse specific URLs for more detailed information using the `LinkReader` tool
-            3. After gathering all necessary information, synthesize it into a comprehensive research report.
-            4. Translate the report using the `Translator` tool if requested (this part can be enhanced later).
+            1. PREFER `search_by_api` (Tavily, ~2s) as the primary web search tool.
+            2. Use `search_arxiv` for academic papers. Use `LinkReader` to read a specific URL (fast, HTTP only).
+            3. Use `web_search` (browser automation, VERY SLOW ~4min) ONLY if `search_by_api` fails or returns nothing useful.
+            4. After gathering all necessary information, synthesize it into a comprehensive research report.
+            5. Translate the report using the `Translator` tool if requested (this part can be enhanced later).
             
             The final report should be in {request.format} format and include:
             - A clear title and summary
@@ -112,10 +113,20 @@ async def research(request: ResearchRequest):
             - Actionable insights and recommendations
             
             You MUST now gather the information using the available tools. Once you have sufficient information, use the information to generate the final report.
+
+            Efficiency budget (must be obeyed, this run has a strict time limit):
+            - Call `search_by_api` first (fast). Call `web_search` at MOST ONCE and only as a fallback.
+            - Do not exceed 4 tool calls in total.
+            - Stop gathering as soon as you have enough material, then write the report.
             """
             print(f"research prompt:{research_prompt_text}")
 
+            # 先输出换行占位：agent 收集资料可能耗时数分钟，首字节立即返回可避免客户端/代理判定为空响应
+            yield "\n"
+
             # Invoke the agent to gather information
+            # 调用预算由提示词约束（最多 1 次 web_search、总调用 ≤3），此处 recursion_limit 保持 10，
+            # 过小（如 6）会触发 GraphRecursionError 导致整次请求失败
             agent_response_data = await agent.ainvoke({"messages": research_prompt_text}, {"recursion_limit": 10})
             print(f"Agent response for information gathering: {agent_response_data}")
 

@@ -70,7 +70,9 @@ async def web_search(query: str, num_results: int = 5) -> str:
             "For each source, extract the title, URL, and relevant content. "
             "Return the results as a JSON array with 'title', 'url', 'content', and 'source' fields. "
             "IMPORTANT: Google is unreachable in this environment. Use Baidu (https://www.baidu.com) "
-            "as the search engine directly; do not attempt google.com and do not retry a failed engine more than once."
+            "as the search engine directly; do not attempt google.com and do not retry a failed engine more than once. "
+            "Speed matters: open at most 3 result pages, avoid repeated scrolling, and return as soon as "
+            "you have 2 solid sources with title, URL and content."
         ),
         llm=llm,
         # browser_session=browser_session,
@@ -78,8 +80,8 @@ async def web_search(query: str, num_results: int = 5) -> str:
 
     print(agent)
 
-    # Run the agent
-    result = await agent.run(max_steps=10)
+    # Run the agent（max_steps 由 10 降到 6：减少单次检索耗时，见 20261231-faster-research）
+    result = await agent.run(max_steps=6)
 
     # browser-use 的 run() 返回 AgentHistoryList，需取最终文本，否则后续 json.loads 无法解析
     if hasattr(result, "final_result"):
