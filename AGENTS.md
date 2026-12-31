@@ -95,13 +95,15 @@ docs/maintenance/
 │   ├── test-plan.md
 │   ├── release.md
 │   └── checklist.md
-└── <YYYYMMDD>-<topic-slug>/ # 每个变更一个目录，从 _templates 复制 6 个文件后填写
-    ├── spec.md          # 必填
-    ├── design.md        # 必填（纯文档/注释类变更可标注"不适用"并说明理由）
-    ├── tasks.md         # 必填
-    ├── test-plan.md     # 必填
-    ├── release.md       # 涉及部署/配置/回滚时必填，否则标注"无发布动作"
-    └── checklist.md     # 必填
+└── changes/                 # 变更文档唯一入口
+    └── <change-id>/         # 每个变更一个目录，从 _templates 复制 6 个文件后填写
+        ├── spec.md          # 必填
+        ├── design.md        # 必填（纯文档/注释类变更可标注"不适用"并说明理由）
+        ├── tasks.md         # 必填
+        ├── test-plan.md     # 必填
+        ├── release.md       # 涉及部署/配置/回滚时必填，否则标注"无发布动作"
+        ├── checklist.md     # 必填
+        └── test-context.md  # 按需：测试上下文基线
 ```
 
 > `docs/maintenance/` 为约定目录，已存在，直接复用，不新建并行文档体系。
@@ -267,7 +269,7 @@ fix(api): 修复流式响应缺少 ENDOFTEXTSTREAM 分界导致来源解析丢�
 - [ ] 已读完改动文件及其调用方
 - [ ] 方案已获确认，未越界改动无关文件
 - [ ] 未触碰依赖版本、CI、生产配置、`browser_use/`
-- [ ] 本次变更的 5 份文档已落 `docs/maintenance/<change-id>/`
+- [ ] 本次变更的文档已落 `docs/maintenance/changes/<change-id>/`
 - [ ] 已执行的验证命令与结果真实，未执行的标注"未验证"
 - [ ] 无失败用例被删除/跳过/放宽
 - [ ] 提交单一主题，`git status` 干净
