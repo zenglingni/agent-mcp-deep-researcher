@@ -18,9 +18,10 @@ omit =
     .venv/*
 
 [report]
-# 允许豁免的三类：显式标记、进程启动入口、未实现占位
-# 注意：不得用 pragma: no cover 掩盖业务分支（AGENTS.md §4 反作弊条款）
+# 允许豁免的两类：显式标记、进程启动入口
+# 注意：不得用 pragma: no cover 掩盖业务分支（AGENTS.md §4 反作弊条款）；
+# 也不得豁免 raise NotImplementedError —— 未实现占位不应出现在业务代码里，
+# 若真出现，应由用例红掉而不是被统计口径隐藏。
 exclude_lines =
     pragma: no cover
     if __name__ == .__main__.:
-    raise NotImplementedError

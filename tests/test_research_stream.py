@@ -162,7 +162,9 @@ def test_should_skip_empty_chunks_when_model_returns_blank_pieces(monkeypatch) -
 
     # Assert
     assert meta["report_complete"] is True
-    assert body.strip() == REPORT_TEXT.strip()
+    # 结构固定为：心跳换行 + 正文 + 分界符前导换行；
+    # 空块必须被跳过，不得在正文中留下额外空串或换行
+    assert body == "\n" + REPORT_TEXT + "\n"
 
 
 def test_empty_tool_output_does_not_crash(monkeypatch) -> None:
@@ -289,7 +291,6 @@ def test_should_keep_sources_subset_of_tool_output(monkeypatch) -> None:
     # Assert
     collected = {s["url"] for s in meta["sources"]}
     assert collected == tool_urls
-    assert collected.issubset(tool_urls)
 
 
 def test_should_tolerate_scalar_tool_content_without_crashing(monkeypatch) -> None:
