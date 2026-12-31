@@ -201,6 +201,8 @@ async def research(request: ResearchRequest):
             # Yield an error message if something goes wrong during the stream
             error_message = json.dumps({"error": str(e), "sources": []})
             yield error_message
+            # 异常分支同样输出分帧结束标记：否则客户端拿不到分界符，无法区分"正常结束"与"中途失败"
+            yield f"\nENDOFTEXTSTREAM\n{json.dumps({'report_complete': False, 'error': str(e), 'sources': []})}"
             # No raise HTTPException here as we are in a generator
 
     return StreamingResponse(stream_report_content(), media_type="text/plain") # text/event-stream for SSE
