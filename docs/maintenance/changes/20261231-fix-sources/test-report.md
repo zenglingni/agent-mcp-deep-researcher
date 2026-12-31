@@ -35,9 +35,10 @@ compileall OK
 
 | 指标 | 数值 | 说明 |
 | --- | --- | --- |
-| 语句覆盖率（`client_server.py`） | **99%**（89/90） | 本次为一次性测量，**未加入门禁** |
-| 未覆盖行 | 第 267 行 `uvicorn.run(app, host="0.0.0.0", port=8080)` | `__main__` 启动入口，测试中不应真正起服务，判定为**合理不覆盖** |
-| 其他模块 | 未测量 | `research_server.py`、`graph.py`、`streamlit_app.py`、工具层均无测试，覆盖率接近 0 |
+| 语句覆盖率（`client_server.py`） | **100%**（91/91） | 已写入 `pytest.ini` 门禁（`--cov-fail-under=95`），每次 `pytest -q` 校验 |
+| 分支覆盖率（`client_server.py`） | **100%**（20/20，0 partial） | 同上；推导式分支不计入统计，见 test-plan §10.6 |
+| 未覆盖行 | 无 | `uvicorn.run` 所在 `__main__` 块由 `.coveragerc` 豁免（进程外启动代码） |
+| 其他模块 | 未测量 | `research_server.py`、`streamlit_app.py`、工具层均无测试，覆盖率接近 0；`graph.py` 为死代码已豁免 |
 
 **口径声明**：本次测量仅覆盖 `client_server.py`。不得据此声称"项目覆盖率 99%"。真实项目覆盖率处于极低水平（见 `docs/maintenance/test-baseline.md`）。
 

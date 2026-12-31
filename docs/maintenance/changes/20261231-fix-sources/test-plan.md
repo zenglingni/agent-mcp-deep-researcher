@@ -244,21 +244,23 @@
 # 阶段 2：收集数校验（低于基线即失败）
 .venv/bin/python -m pytest --collect-only -q | tail -1
 
-# 阶段 3：单测 + 覆盖率
-.venv/bin/python -m pytest -q --cov=. --cov-report=term-missing --cov-report=xml
+# 阶段 3：单测 + 覆盖率（门禁参数已在 pytest.ini addopts 中；再追加 --cov 会重复统计并拉低总覆盖率）
+.venv/bin/python -m pytest -q
 
 # 阶段 4：集成（仅测试环境，需凭据；当前 0 条用例 → 实测 43 deselected、exit=5，非"通过"）
 .venv/bin/python -m pytest -q -m integration --no-cov
 ```
 
-### 5.3 覆盖率要求
+### 5.3 覆盖率要求（2026-12-31 已落地）
 
-| 项 | 当前 | 建议 |
+| 项 | 当前 | 说明 |
 | --- | --- | --- |
-| 是否启用 | **未启用** | 【待确认】是否启用 |
-| 基线 | **无** | 首次启用时记录为基线，之后不得下降 |
-| 阈值 | 无 | 【待确认】建议对 `client_server.extract_sources` 要求 100%，整体不设硬阈值 |
-| 忽略 | 无配置 | 建议忽略 `browser_use/`、`tests/`、`streamlit_app.py` UI 段 |
+| 是否启用 | **已启用**（`pytest.ini` addopts） | `--cov=client_server --cov-branch --cov-fail-under=95` |
+| 实测 | 语句 100%（91/91）、分支 100%（20/20，0 partial） | 与 `pytest -q` 同一次执行的产物 |
+| 阈值 | 语句 ≥95%、分支 ≥90%；新增函数要求 100%/100% | 低于阈值 `pytest` 直接失败 |
+| 忽略 | `.coveragerc`：`browser_use/*`、`graph.py`（死代码）、`tests/*`、`.venv/*` | 新增豁免必须登记理由 |
+| 统计范围限制 | **仅 `client_server.py`** | 新增业务文件不会自动纳入，需显式追加 `--cov`；整体阈值待 5 个零测试模块补齐后再议 |
+| 已知盲区 | 推导式/条件表达式分支不计入 | 已用 4 条行为用例补齐（§10.7），不得以「分支 100%」替代行为断言 |
 
 ### 5.4 缺陷管理
 
@@ -332,6 +334,8 @@
 | **合计** | **65** | **42** | **18** | **5** |
 
 > 已实现 42 条映射到 **37 个 `pytest` 用例**（R-01 兼 CTR-01/CTR-03，R-03 兼 CTR-04，U-12 兼 DCN-02/DCN-03，U-13 兼 CTR-05，REG-05 由 CTR-01 承担）。
+>
+> 2026-12-31 测试有效性评审整改后，`pytest` 实际用例数为 **56 条**（43 → 56），新增与收紧明细见 §10.7；上表按用例 ID 计数，未逐行回改「已实现」列。
 
 ---
 
@@ -433,6 +437,33 @@ compileall OK
 | I-02 | 并发多请求 | 未构造 | 并发 5 个 `/research`，确认无串扰 |
 | I-03 | UI 展示侧 | 未做浏览器交互 | 打开 8501 生成报告，检查来源列表可点击且无重复 |
 
-### 10.6 覆盖率口径
+### 10.6 覆盖率口径（2026-12-31 更新）
 
-未启用 `--cov`，**无覆盖率数值，不以其作为质量结论**。结论仅来自：25 条针对性用例全部执行且通过。
+已启用 `--cov`（`pytest.ini` addopts：`--cov=client_server --cov-branch --cov-fail-under=95`），
+实测语句 100%（91/91）、分支 100%（20/20，0 partial）。
+
+限制与盲区（均已实测）：
+- 统计范围**只有 `client_server.py`**；`research_server.py`、`streamlit_app.py`、`search_api.py`、`translate_api.py`、`read_link.py` 仍为零测试，新增业务文件不会自动纳入，需显式追加 `--cov`。
+- coverage **7.18.0 不统计推导式与条件表达式的分支**：`_content_to_text` 的 `str(block)`、内容块缺 `text` 键，以及消息过滤中 `hasattr(content)` 为 False、`content` 为空串这四条路径，曾在「分支 100%」下从未被执行。已补 4 条行为用例（§10.7），不得再用分支百分比替代行为断言。
+
+### 10.7 测试有效性评审整改（2026-12-31 第三轮）
+
+按「测试有效性 8 维度」评审，依 Blocker → Major → Nit 顺序逐条处理，用例数 43 → 56，业务代码零改动。
+
+| 评审项 | 等级 | 处理方式 | 提交 | 新增/变更用例 |
+| --- | --- | --- | --- | --- |
+| B-1 集成门禁空转（0 条用例、exit=5 却记为「已实测」） | Blocker | 修正 AGENTS.md 与本文档口径，明确 exit=5 判失败；集成用例仍为 0 条，登记为未验证 | `75b849a` | — |
+| M-2 正文 URL 用例无有效断言 | Major | 正文注入独占 URL，断言改为精确相等并反证正文携带该 URL | `ce87c7a` | R-02 加固 |
+| M-3 Mock 吞掉全部入参 | Major | 替身记录 `(payload, config)` 与 `astream` 提示词；`_post` 捕获装配入参 | `40ea0e9` | R-11、R-12 |
+| M-1 推导式分支为覆盖率盲区 | Major | 补 4 条行为用例覆盖从未执行的路径 | `36cb8fd` | `test_should_flatten_mixed_block_list` 等 4 条 |
+| M-4 契约字段集合未锁定 | Major | 成功/异常元数据键集合精确相等，sources 元素仅 `url` | `c5b679f` | `test_should_expose_exact_metadata_keys_on_success/_error` |
+| M-6 请求边界与配置回退零覆盖 | Major | 缺 topic→422、depth 非法回退 medium、format 透传、MCP URL 缺省值 | `c5b679f` | 4 条 |
+| M-5 心跳只验顺序未验增量 | Major | blocking agent + `client.stream` 断言首块在 agent 返回前到达 | `d4f82f0` | `test_should_flush_heartbeat_before_agent_finishes` |
+| Nit 弱断言与恒真断言 | Nit | `strip()` 改为精确三段结构；删除恒真 `issubset` | `e5848e6` | R-10、DCN-01 收紧 |
+| m-6 覆盖率豁免口径过宽 | Minor | `.coveragerc` 移除 `raise NotImplementedError` | `e5848e6` | — |
+
+**明确保留的缺口（不在本轮处理）**：
+1. 集成用例仍为 0 条（INT-01~09 未实现，`pytest -m integration` exit=5）；
+2. 覆盖率统计范围未扩到全仓（5 个模块零测试，扩范围会触发 fail-under 失败，属独立立项）；
+3. CI 接入（AGENTS.md §2.2 禁止 AI 改动 CI）；
+4. `tests/conftest.py` 去重（纯重构，收益低于回归风险）。

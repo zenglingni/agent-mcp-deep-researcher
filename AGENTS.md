@@ -181,6 +181,9 @@ docs/maintenance/
 
 门禁由 `pytest.ini` 的 `--cov-fail-under=95` 强制执行，覆盖率不足时 `pytest` 直接失败。
 
+> **统计范围限制**：`--cov=client_server` 只覆盖这一个文件，**新增业务文件不会自动纳入门禁**，需在 `pytest.ini` 显式追加 `--cov=<模块>`。把范围扩到全仓会因 5 个零测试模块触发 fail-under 失败，属独立立项，不在修复缺陷时顺手改。
+> **覆盖率盲区**：coverage 7.18.0 不统计推导式与条件表达式的分支，因此"分支 100%"不等于这些判断都被执行过——`_content_to_text` 的 `str(block)`、块缺 `text` 键，以及消息过滤中 `hasattr(content)` 为 False / `content` 为空串这 4 条路径曾在此盲区下零覆盖，已用行为用例补齐。新增含推导式的函数时，必须补行为用例，不得以百分比替代。
+
 **豁免范围（已写入 `.coveragerc`，新增豁免必须在此登记理由）**
 
 1. `browser_use/**` —— vendored 第三方代码，无 version、无 License
