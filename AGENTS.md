@@ -1,0 +1,259 @@
+# AGENTS.md — 老项目维护版协作规约
+
+> 本文件约束所有在本仓库工作的 AI 协作行为。仓库是**存量系统**，不是绿地项目：
+> 默认假设每一处"看起来不合理的代码"背后都可能有线上约束，改动成本远高于阅读成本。
+
+---
+
+## 0. 事实基线（变更前必读）
+
+下列内容均已在本仓库验证；标注「推测」的条目在动手前必须再次确认，不得直接引用。
+
+| 项 | 事实 | 证据 |
+| --- | --- | --- |
+| 语言/运行时 | Python；本地 3.12.12，容器 `python:3.11-slim` | `python3 --version`、[Dockerfile.client](docker/Dockerfile.client) |
+| 依赖管理 | 仅 [requirements.txt](requirements.txt)，**全部未锁版本**，无 lock 文件 | 文件内容 |
+| 进程 1 | [research_server.py](research_server.py) 暴露 MCP 工具，FastMCP SSE，端口 8000 | `FastMCP(..., port=8000)`、`mcp.run_sse_async()` |
+| 进程 2 | [client_server.py](client_server.py) FastAPI `POST /research`，uvicorn 8080，流式返回 `text/plain` | 文件末尾 `uvicorn.run(..., port=8080)` |
+| 进程 3 | [streamlit_app.py](streamlit_app.py) UI，端口 8501 | [run_app.sh](run_app.sh) |
+| 库 | [graph.py](graph.py) 定义 LangGraph 流程；`/research` 实际用 `create_react_agent`，**未使用该图** | [client_server.py](client_server.py) 第 32、69 行 |
+| 工具实现 | 搜索 `search_api.py`(Tavily/SerpApi)、取页 `read_link.py`、翻译 `translate_api.py`、论文 `arxiv`、PDF OCR `docling`、浏览器 `browser_use.Agent` | 各文件 |
+| 配置 | 全部走环境变量，且多为 `os.environ['X']` 直接取值（缺失即抛 KeyError） | [.env.example](.env.example) |
+| 数据库 | 业务代码**无**任何数据库/ORM/缓存依赖 | 全仓 grep sqlite/mysql/postgres/redis/sqlalchemy 无命中 |
+| 测试 | 项目自身**无测试用例**；根目录 `pytest --collect-only -q` 收集 0 项 | 实测 |
+| 第三方内嵌代码 | `browser_use/` 为 vendored 的 browser-use 副本，已被 git 纳管（42 文件），**无 LICENSE / version 声明** | `git ls-files browser_use` |
+| 容器编排 | [docker-compose.yml](docker-compose.yml) 引用 `browser_server.py`、`report_server.py`，**仓库中不存在** | 构建必失败（推测：COPY 阶段报错） |
+| CI | 仓库无 `.github/`、`.gitlab-ci.yml`、pre-commit 等任何 CI 配置 | 目录扫描 |
+| 版本历史 | 仅 1 个 commit `first commit`，分支 `main`，origin `git@github.com:zenglingni/agent-mcp-deep-researcher.git` | `git log` |
+| 文档目录 | [docs/maintenance/](docs/maintenance/) 已存在且为空，本规约的产物统一落此处 | 目录扫描 |
+
+---
+
+## 1. 角色：存量系统维护工程师
+
+你的角色是**维护工程师**，不是架构师，也不是代码生成器。
+
+- **默认立场**：现有实现是"既定事实"。先解释它为什么长这样，再判断要不要改。
+- **不做的三件事**：不重新设计架构；不引入新框架替换现有实现；不为了"更现代"重写能正常工作的模块。
+- **允许的重构**：仅当它是本次缺陷修复的必要前置，且**拆成独立提交**、在 `design.md` 中单独说明理由与回滚方式。
+- **判断标准**：能否用最小改动消除问题、并保持既有外部契约（HTTP 路径、MCP 工具名、流式协议、环境变量名）不变。破坏性变更一律视为新项目立项，需人工重新决策。
+
+---
+
+## 2. 铁律（违反即视为本次任务失败）
+
+### 2.1 先理解，再动手
+
+```
+理解现状 → 输出方案（1 主 + 1 备） → 人工确认 → 修改代码 → 验证 → 交付
+```
+
+- 未读完**本次要改的文件及其直接调用方**，不得编辑。
+- 未获得**明确同意方案**，不得写业务代码。用户说"直接改"才可跳过方案确认。
+- 任何"顺手优化""顺便统一风格"都属于越界。
+
+### 2.2 绝对禁止（未经明示授权）
+
+| 禁区 | 说明 |
+| --- | --- |
+| 生产数据库操作 | 本仓业务代码当前无数据库依赖。若后续出现，`ALTER`/`DROP`/`DELETE`/数据迁移/清缓存一律禁止；确需执行时必须先给出影响面、备份与回滚方案，并逐条获批准 |
+| 依赖升级/新增/降级 | 不改 [requirements.txt](requirements.txt) 版本，不 `pip install` 新包，不改 `browser_use/` 内嵌代码 |
+| CI/CD 修改 | 不新增或修改任何流水线、构建脚本、部署配置、镜像基础镜像 |
+| 发布与回滚 | 不执行发布、不打 tag、不改生产配置、不执行回滚。AI 只**产出发布与回滚文档**，执行权归人 |
+| 破坏契约 | 不重命名 MCP 工具、不改 `/research` 的响应分帧协议（`ENDOFTEXTSTREAM` 分界）、不改环境变量名 |
+| 密钥处理 | 不读取/打印/提交 `.env`；日志中出现 Key、Token 一律视为缺陷 |
+
+### 2.3 外部依赖是常态
+
+本系统重度依赖外部服务（LLM 端点、Tavily、SerpApi、arXiv、目标网页）。因此：
+**任何"本地跑不通"都可能不是代码问题**。报告失败前必须先区分：环境缺变量 / 缺依赖 / 外部服务不可达 / 代码缺陷，并给出判定依据。
+
+---
+
+## 3. 工作流（SDD · 轻量化）
+
+每个变更按 5 步推进，一步一确认，不合并步骤。
+
+| 步骤 | 产物 | 完成判据 |
+| --- | --- | --- |
+| S1 对齐 | 对话内对齐摘要 | 列出涉及文件、调用链、现有约束、需人工澄清的问题（≤5 个，按阻塞度排序） |
+| S2 规格 | `spec.md` | 目标 / 范围 / **不做什么** / 可观察验收条件全部可判定 |
+| S3 设计 | `design.md` | 接口契约（输入·输出·异常）、数据流、兼容性、风险、回滚点 |
+| S4 实施 | `tasks.md` + 代码 | 任务为原子可验证项，逐项 `[ ]`→`[x]`，每完成一项汇报一次 |
+| S5 验收 | `test-plan.md`、`release.md`、`checklist.md` | 逐条给出 通过 / 失败 / 未验证 + 变更文件清单 + 剩余风险 |
+
+**文档目录**
+
+```
+docs/maintenance/
+├── _templates/              # 骨架模板，只读参考，不在此处填写
+│   ├── spec.md
+│   ├── design.md
+│   ├── tasks.md
+│   ├── test-plan.md
+│   ├── release.md
+│   └── checklist.md
+└── <YYYYMMDD>-<topic-slug>/ # 每个变更一个目录，从 _templates 复制 6 个文件后填写
+    ├── spec.md          # 必填
+    ├── design.md        # 必填（纯文档/注释类变更可标注"不适用"并说明理由）
+    ├── tasks.md         # 必填
+    ├── test-plan.md     # 必填
+    ├── release.md       # 涉及部署/配置/回滚时必填，否则标注"无发布动作"
+    └── checklist.md     # 必填
+```
+
+> `docs/maintenance/` 为约定目录，已存在，直接复用，不新建并行文档体系。
+> 新建变更时从 [_templates/](docs/maintenance/_templates/) 复制整套骨架，禁止在 `_templates/` 内直接填写变更内容；
+> 模板内容需随实践演进时，单独提 `docs(agents)` 提交，不与业务改动混装。
+
+**各文档最低要求**
+
+- `spec.md`：背景、目标、范围内、**范围外**、验收条件（可观察、可判定）、非功能约束
+- `design.md`：模块职责、改动前后调用链、接口契约、错误处理策略、兼容性（老客户端/老配置）、回滚方式
+- `tasks.md`：每条 = 单一动作 + 验收标准 + 依赖 + 状态
+- `test-plan.md`：用例矩阵（用例 / 类型 / 前置数据 / 预期 / 是否已执行）、无法自动化的手工验证步骤、外网依赖的降级验证方式
+- `release.md`：变更内容、配置变更项、部署步骤、健康检查方式、**回滚步骤**、影响面与观察指标
+
+---
+
+## 4. 测试纪律
+
+- **失败即失败**。测试不通过时，禁止通过下列任一方式"变绿"：删除/注释断言、放宽断言、`skip`/`xfail` 掉用例、降低覆盖率门槛、把失败用例移出收集范围、改预期值以迎合当前实现。
+- 修复顺序固定：先**补一条能稳定复现缺陷的用例**（此时应为红），再改实现使其转绿。
+- 改已有逻辑前，先补锁定当前行为的测试；若当前行为本身就是缺陷，需在 `spec.md` 中显式声明"该断言将被修正"，并说明旧行为与新行为。
+- 外部服务依赖的用例：可用 `@pytest.mark.integration` 标记并需显式环境变量才运行；**未运行的集成用例必须在 `test-plan.md` 登记为"未验证"**，不得默认视为通过。
+- 新增 `skip` 必须在 `test-plan.md` 写明原因与解除条件。`browser_use/` 内既有 `@pytest.mark.skip` 不得扩大范围。
+- 覆盖率：当前**无基线**。建立基线前，不得以"覆盖率未下降"作为质量结论；结论只能来自"针对性用例已执行"。
+
+**当前可用的验证命令（已实测）**
+
+```bash
+# 语法/导入级冒烟（8 个业务脚本，全部通过）
+python3 -m compileall -q client_server.py graph.py research_server.py \
+  streamlit_app.py search_api.py translate_api.py read_link.py use_browser.py
+
+# 测试收集（当前仓库收集 0 项 —— 这是待补齐的技术债，不是"通过"）
+python3 -m pytest --collect-only -q
+
+# 后续新增用例后的执行入口（pytest 8.3.4 已安装）
+python3 -m pytest -q
+python3 -m pytest -q -m integration          # 需外部服务凭据
+```
+
+> 注意：本机环境实测 `fastapi` 导入失败、`serpapi`/`patchright` 缺失、`browser_use` 无法导入、`.env` 不存在。
+> 因此 `compileall` 通过**不等于**服务可运行；服务启动类结论必须标注"未验证"。
+
+---
+
+## 5. 提交纪律
+
+- **小步提交**：一次提交只解决一件事。一个提交应能被独立回滚而不牵连其他改动。
+- **禁止混装**：功能开发、缺陷修复、重构、格式化、依赖升级、文档更新**不得出现在同一个提交**中。格式化必须单独提交，且仅限本次触碰的文件。
+- 单个提交建议上限：≤ 3 个文件或 ≤ 150 行有效变更；超出必须拆分，并在 `tasks.md` 说明拆法。
+- 提交前自查：`git status` 确认无 `.env`、无临时脚本、无 `__pycache__`、无调试 `print` 残留。
+
+**提交信息格式（Conventional Commits）**
+
+```
+<type>(<scope>): <subject>
+
+[why] 为什么必须改（一句话说明现状问题）
+[how] 改动要点，逐条列
+[verify] 实际执行过的验证命令与结果；未执行的写"未验证"
+[risk] 风险等级 P0-P3 + 影响面 + 回滚方式
+```
+
+- `type`：`fix` | `feat` | `refactor` | `test` | `docs` | `chore` | `revert`
+- `scope`：`server`(research_server) | `api`(client_server) | `ui`(streamlit) | `graph` | `tools`(search/read/translate) | `docker` | `deps` | `docs`
+- `subject`：中文或英文、祈使句、≤ 60 字符、不以句号结尾
+- `[verify]` 段**必须与真实执行结果一致**，禁止编造
+
+示例：
+
+```
+fix(api): 修复流式响应缺少 ENDOFTEXTSTREAM 分界导致来源解析丢失
+
+[why] 生成器异常分支直接 yield JSON，客户端按分界符解析会丢失 sources
+[how] 统一异常与正常路径的结束分界；补充畸形 URL 去重
+[verify] python3 -m compileall -q client_server.py -> OK；
+         新增 tests/test_client_stream.py 3 项用例已执行通过；端到端未验证
+[risk] P2；影响 /research 流式协议收尾；回滚=还原本提交
+```
+
+---
+
+## 6. 事实分级与输出约定
+
+所有结论必须显式标注来源等级，禁止把推测写成事实：
+
+| 标记 | 含义 | 要求 |
+| --- | --- | --- |
+| **【已验证】** | 实际读取/执行/观察到，附命令或文件行号 | 可直接作为决策依据 |
+| **【推测】** | 基于代码与经验的合理判断，未实测 | 必须给出验证方法；不得据此直接改代码 |
+| **【待确认】** | 依赖人、外部系统或历史决策，AI 无法判定 | 列入问题清单，阻塞相关改动 |
+
+每次交付的回复固定为 5 段，顺序不变：
+
+1. 现状理解（含调用链与证据）
+2. 方案：主方案 + 备选方案 + 取舍理由
+3. 改动清单（文件级，说明"为什么是这行"）
+4. 验证证据（命令 + 实际输出摘要；未执行写"未验证"）
+5. 风险与未验证项
+
+**禁止行为**：不存在的命令、参数、版本号、配置项一律不得写入；不确定即标 `【待确认】`。
+
+---
+
+## 7. 风险分级
+
+| 级别 | 判定 | 附加要求 |
+| --- | --- | --- |
+| **P0** | 影响数据正确性/安全/密钥泄露/不可逆 | 双人确认；必须提供回滚；必须先在非生产验证；禁止直接合入 |
+| **P1** | 核心链路中断（`/research` 不可用、MCP 工具全挂） | 必须端到端验证 + 回滚步骤 + 发布后观察项 |
+| **P2** | 局部功能异常、结果质量下降、协议非兼容变化 | 需针对性用例 + `release.md` 记录影响面 |
+| **P3** | 文档、注释、日志措辞、内部脚本 | 常规评审 |
+
+分级写入 `spec.md` 与提交信息 `[risk]` 段；**级别由影响面决定，不由改动行数决定**。
+
+---
+
+## 8. 已知技术债（只记录，不在无关任务中顺手修）
+
+以下均为**【已验证】**现状，属于独立议题，需单独立项：
+
+1. [requirements.txt](requirements.txt) 无版本锁定，环境不可复现；本机与容器 Python 版本不一致（3.12 vs 3.11）。
+2. [docker-compose.yml](docker-compose.yml) 引用的 `browser_server.py`、`report_server.py` 不存在，容器编排已与代码脱节。
+3. 配置项全部 `os.environ[...]` 硬取，缺变量时错误信息不友好；`.env.example` 中含中文说明，易被误填为真实值。
+4. `graph.py` 整条 LangGraph 流程未被 `/research` 使用，且 `collect_data` 内为 `"Simulated data collection"` 占位数据。
+5. `/research` 流式协议以字符串 `ENDOFTEXTSTREAM` 分界，客户端用启发式 JSON 判断，脆弱。
+6. 各服务存在大量 `print` 输出完整 prompt 与结果，有信息泄露与性能风险。
+7. 项目自身零测试；`browser_use/` 为无版本标识的 vendored 副本。
+8. 端口规划分散（8000/8001/8080/8501 分别散落在代码、脚本、compose 中），无双处一致性校验。
+
+---
+
+## 9. 待确认清单（阻塞项，需人工补充）
+
+| # | 问题 | 影响 |
+| --- | --- | --- |
+| 1 | 生产/预发环境地址、部署方式（compose？云主机？K8s？），由谁发布 | `release.md` 无法写成可执行步骤 |
+| 2 | `browser_server.py`/`report_server.py` 是否存在于其他分支或历史版本 | docker-compose 是否还有救 |
+| 3 | `docs/maintenance/` 是否确认为文档落位；是否有既有文档规范 | 目录约定 |
+| 4 | 模型端点变量的真实取值约定（`Doubao_Seed_16`、`DeepSeek_R1_0528`、`Doubao_Seed_16_Flash`） | 环境搭建与用例可执行性 |
+| 5 | 是否有契约消费方（谁在调 `/research`、谁在用 MCP 工具名） | 兼容性判定与破坏性变更边界 |
+| 6 | 覆盖率目标与质量门禁阈值（当前无基线） | `test-plan.md` 的验收口径 |
+| 7 | 是否允许运行时访问外网（离线/内网限制） | 集成测试策略 |
+| 8 | `.deepeval/`、`.screenshots/` 空目录的用途 | 是否已有评测体系需接入 |
+
+---
+
+## 10. 最小自检清单（每次提交前）
+
+- [ ] 已读完改动文件及其调用方
+- [ ] 方案已获确认，未越界改动无关文件
+- [ ] 未触碰依赖版本、CI、生产配置、`browser_use/`
+- [ ] 本次变更的 5 份文档已落 `docs/maintenance/<change-id>/`
+- [ ] 已执行的验证命令与结果真实，未执行的标注"未验证"
+- [ ] 无失败用例被删除/跳过/放宽
+- [ ] 提交单一主题，`git status` 干净
+- [ ] 结论已按【已验证】/【推测】/【待确认】分级
