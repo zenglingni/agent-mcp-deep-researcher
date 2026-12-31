@@ -105,7 +105,6 @@ def make_graph():
 
     def analyze_data(state: AgentState) -> AgentState:
         """Analyze the collected data."""
-        messages = state["messages"]
         research_data = state["research_data"]
 
         # Create a prompt for analyzing data

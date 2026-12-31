@@ -7,11 +7,11 @@ from urllib.parse import urlparse, urlunparse
 
 import uvicorn
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain_openai import ChatOpenAI
 from langgraph.prebuilt import create_react_agent
-from pydantic import BaseModel
+from pydantic import BaseModel, SecretStr
 
 from graph import make_graph
 
@@ -24,7 +24,7 @@ app = FastAPI(title="Deep Research Report API")
 # Initialize LLM
 model = ChatOpenAI(
     model=os.environ['DeepSeek_R1_0528'],
-    api_key=os.environ['OPENAI_API_KEY'],
+    api_key=SecretStr(os.environ['OPENAI_API_KEY']),
     base_url=os.environ['OPENAI_BASE_URL'],
 )
 

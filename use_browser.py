@@ -41,7 +41,7 @@ async def main():
         # task: 用清晰、具体的自然语言向代理下达指令。
         # 任务是：“在 github.com 上搜索模型上下文协议（MCP）”。
         # LLM会理解这个指令，并将其分解为具体的浏览器操作步骤。
-        task=f"Search Model Context Protocol (MCP)  on github.com ",
+        task="Search Model Context Protocol (MCP)  on github.com ",
 
         # llm: 将我们刚刚初始化好的 LLM 实例传递给 Agent。
         # 这个llm实例将作为代理的决策核心。

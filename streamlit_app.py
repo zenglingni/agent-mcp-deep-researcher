@@ -148,7 +148,6 @@ def main():
                     try:
                         # Iterate over the stream line by line
                         # The server sends text chunks for the report, and a final JSON string for sources
-                        buffer = ""
                         for line_bytes in response_stream.iter_lines():
                             line = line_bytes.decode('utf-8')
                             # Try to parse as JSON. If it's the sources dict, it will parse.
