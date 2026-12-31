@@ -176,5 +176,5 @@ cd /Users/zengzini/agent/agent-mcp-deep-researcher
 | 2 | 是否启用 `--cov` 与阈值（插件已装） |
 | 3 | 是否为 `pytest.ini` 声明 `integration`/`slow` 等自定义 marker |
 | 4 | `browser_use/` 的 3 个测试文件是否要纳入或明确排除（当前是"隐形排除"） |
-| 5 | 本文与 `docs/maintenance/<change-id>/` 下历史变更文档、`docs/maintenance/changes/<id>/` 下 `test-context.md` 三者的目录关系是否需进一步统一 |
+| 5 | 目录结构已统一为 `docs/maintenance/changes/<change-id>/`，历史 5 个目录已迁入（2026-12-31） |
 | 6 | 性能基线（39 秒）是否固化为带时间断言的用例（可能因环境抖动而不稳定） |

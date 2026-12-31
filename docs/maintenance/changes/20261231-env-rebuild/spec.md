@@ -34,7 +34,7 @@
 | --- | --- |
 | `.venv/`（git 已忽略） | 新建隔离环境 |
 | `.env`（git 已忽略） | 由 `.env.example` 派生，占位值 |
-| `docs/maintenance/20261231-env-rebuild/` | 本次变更文档 |
+| `docs/maintenance/changes/20261231-env-rebuild/` | 本次变更文档 |
 
 ### 4.2 范围外
 

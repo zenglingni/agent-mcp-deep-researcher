@@ -50,7 +50,7 @@
 
 | 检查项 | 结论 | 证据 |
 | --- | --- | --- |
-| 单提交单一主题 | 通过 | 仅 `docs/maintenance/20261231-env-rebuild/` |
+| 单提交单一主题 | 通过 | 仅 `docs/maintenance/changes/20261231-env-rebuild/` |
 | 提交信息含四段 | 通过 | 见提交记录 |
 | `[verify]` 与实际一致 | 通过 | 逐条对应 §4 |
 | `git status` 无本地产物残留 | 通过 | `.venv`/`.env` 均被忽略 |

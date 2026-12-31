@@ -264,7 +264,7 @@
 
 | 项 | 约定 |
 | --- | --- |
-| 记录位置 | `docs/maintenance/<change-id>/` 下的 `test-plan.md` §未验证登记 + 提交信息 `[risk]` 段 |
+| 记录位置 | `docs/maintenance/changes/<change-id>/` 下的 `test-plan.md` §未验证登记 + 提交信息 `[risk]` 段 |
 | 分级 | P0 阻断发布；P1 本迭代内修；P2 排期；P3 记录待议 |
 | 状态流转 | 新发现 → 已复现（附红灯命令）→ 修复中 → 已转绿（附命令）→ 关闭 |
 | 禁止 | 不得以删除断言、放宽预期、skip、移出收集范围的方式关闭缺陷 |

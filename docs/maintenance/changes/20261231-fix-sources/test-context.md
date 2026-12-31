@@ -153,7 +153,7 @@ streamlit_app.py:14  API_URL（.env 指向 8089）
 | 6 | 是否引入覆盖率门禁 | 未引入 | 决定"通过"定义 |
 | 7 | 端到端 39 秒基线是否作为门禁 | 未纳入 | 决定性能是否阻断发布 |
 | 8 | 短链 / 重定向是否归一 | 不归一 | 同一页面经短链仍会重复 |
-| 9 | 文档目录规范：本文落在 `docs/maintenance/changes/<id>/`，而历史变更在 `docs/maintenance/<id>/` | 两种并存 | 【待确认】是否统一目录结构 |
+| 9 | 文档目录规范 | 已统一为 `docs/maintenance/changes/<change-id>/`，历史 5 个目录已迁入 | 无 |
 
 ---
 

@@ -79,7 +79,7 @@
 | `research_server.py` | +8 / -3 | `max_steps` 6、速度约束提示 |
 | `streamlit_app.py` | +7 / -0 | 服务端错误透出 |
 | `.env` | 不入库 | `TAVILY_API_KEY` 填入真实值 |
-| `docs/maintenance/20261231-speed-opt/` | 6 份 | 本次变更文档 |
+| `docs/maintenance/changes/20261231-speed-opt/` | 6 份 | 本次变更文档 |
 
 ## 8. 结论
 

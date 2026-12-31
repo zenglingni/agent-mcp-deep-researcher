@@ -1,13 +1,13 @@
 # spec — <CHANGE-ID>
 
-> 模板用法：将 `_templates/` 下 6 个文件复制到 `docs/maintenance/<YYYYMMDD>-<topic-slug>/` 后填写。
+> 模板用法：将 `_templates/` 下 6 个文件复制到 `docs/maintenance/changes/<change-id>/` 后填写。
 > 保留分级标记：【已验证】实际执行/读取过 / 【推测】未实测 / 【待确认】需人工判定。
 
 ## 1. 变更元信息
 
 | 项 | 值 |
 | --- | --- |
-| CHANGE-ID | `<YYYYMMDD>-<topic-slug>` |
+| CHANGE-ID | `<YYYYMMDD>-<topic-slug>`（目录名与之一致） |
 | 标题 | |
 | 风险等级 | `P0 / P1 / P2 / P3`（见 AGENTS.md §7） |
 | 提出人 / 执行人 | |
