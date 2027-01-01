@@ -1,0 +1,86 @@
+r"""全局测试前置（变更 20270101-test-pyramid）。
+
+为什么全部放在 conftest 顶层、而不是 fixture 里：
+    7 个业务模块在 **import 期** 就用 `os.environ['X']` 硬取配置并构造 ChatOpenAI。
+    import 一旦发生，再设置环境变量就晚了（会先抛 KeyError）。
+    conftest.py 由 pytest 在所有测试模块之前导入，是唯一可靠的位置。
+
+三条硬性约束（对应 AGENTS.md §4「默认纯离线」）：
+    1. 注入假配置，且用赋值而非 setdefault —— 仓库存在 .env 时 `load_dotenv()` 已把真值写进
+       环境变量，setdefault 不会覆盖，测试就会拿真实 Key 打真实端点。
+    2. 关闭 browser_use 遥测（`browser_use/telemetry/service.py:47` 读取该变量）。
+    3. 不读取、不打印任何真实凭据；日志断言用假值比对（见 test_security.py）。
+"""
+
+import asyncio
+import inspect
+import os
+from pathlib import Path
+
+import pytest
+
+# --------------------------------------------------------------------------
+# 1) 假配置：业务模块在 import 期即读取这些键，缺失会直接 KeyError
+# --------------------------------------------------------------------------
+_FAKE_ENV = {
+    "DeepSeek_R1_0528": "fake-model-for-test",
+    "Doubao_Seed_16": "fake-model-for-test",
+    "Doubao_Seed_16_Flash": "fake-model-for-test",
+    "OPENAI_API_KEY": "sk-test-placeholder",
+    "OPENAI_BASE_URL": "http://127.0.0.1:1/v1",
+    "SERPAPI_KEY": "fake-serpapi-key",
+    "TAVILY_API_KEY": "fake-tavily-key",
+}
+
+for _key, _value in _FAKE_ENV.items():
+    os.environ[_key] = _value
+
+# --------------------------------------------------------------------------
+# 2) 关闭 vendored browser_use 的匿名遥测，避免测试触发外部上报
+# --------------------------------------------------------------------------
+os.environ["ANONYMIZED_TELEMETRY"] = "False"
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(scope="session")
+def repo_root() -> Path:
+    """仓库根目录（供需要读取 Dockerfile / .dockerignore 等静态文件的用例使用）。"""
+    return REPO_ROOT
+
+
+@pytest.fixture(scope="session")
+def mcp_tool_table() -> dict:
+    """离线内省 research_server 注册的 MCP 工具表：{工具名: Tool 对象}。
+
+    不启动服务、不发网络请求：FastMCP 的工具注册表在构造时即已存在，
+    `list_tools()` 只是把它读出来（mcp 1.30.0 上是 async 方法）。
+    """
+    import research_server
+
+    listed = research_server.mcp.list_tools()
+    if inspect.isawaitable(listed):
+        listed = asyncio.run(listed)
+    return {tool.name: tool for tool in listed}
+
+
+@pytest.fixture(autouse=True)
+def _guard_real_network(monkeypatch) -> None:
+    """兜底护栏：默认集合里任何真实 socket 连接都直接判失败。
+
+    只拦截 `socket.socket.connect`，不拦截 mock 层（monkeypatch 替换后的对象不经过 socket）。
+    需要真实网络的用例属 `integration` / `e2e` 层，它们不走默认组合，因此不受影响。
+    """
+    import socket
+
+    real_connect = socket.socket.connect
+
+    def _blocked_connect(self, address, *args, **kwargs):  # pragma: no cover - 违规即失败
+        raise AssertionError(
+            f"默认测试集合试图建立真实网络连接: {address!r}。"
+            "离线纪律要求 mock 掉外部依赖；确需联网请加 integration/e2e marker。"
+        )
+
+    monkeypatch.setattr(socket.socket, "connect", _blocked_connect)
+    yield
+    monkeypatch.setattr(socket.socket, "connect", real_connect)

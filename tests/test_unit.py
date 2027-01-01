@@ -1,0 +1,523 @@
+r"""L1 单元测试：纯函数级行为（变更 20270101-test-pyramid）。
+
+被测对象只允许有一个：单个函数/单方法，且所有外部依赖可完全 mock 或本就不存在。
+当前覆盖 `client_server.extract_sources`、`client_server._content_to_text`。
+
+覆盖：空输入、无 URL、非 http(s) 协议、大小写、尾随斜杠、查询参数、锚点、尾随标点、
+      端口、重复与顺序稳定、幂等性、内容块拍平。
+
+不覆盖（业务规则未裁决，见 20261231-fix-sources/spec.md §7）：http/https 合并、
+      www 前缀合并、路径大小写合并、来源条数上限。
+
+迁移说明：`extract_sources` 部分来自原 `tests/test_extract_sources.py`（断言逐字未改），
+`_content_to_text` 两条来自原 `tests/test_research_stream.py`（同样逐字未改）。
+"""
+
+import os
+import json
+import urllib.error
+import urllib.request
+from datetime import datetime
+
+import pytest
+import requests
+
+# 源码已迁入 src/（变更 20270101-src-layout）：路径由 pytest.ini 的 `pythonpath = . src` 注入，
+# 此处不再各自 sys.path.insert，保证"测试如何找到源码"只有一个真值来源。
+# 环境变量现已统一由 tests/conftest.py 注入，本文件不再重复设置。
+os.environ.setdefault("DeepSeek_R1_0528", "fake-model-for-test")
+os.environ.setdefault("OPENAI_API_KEY", "sk-test-placeholder")
+os.environ.setdefault("OPENAI_BASE_URL", "http://127.0.0.1:1/v1")
+
+import client_server  # noqa: E402
+import read_link  # noqa: E402
+import research_server  # noqa: E402
+import search_api  # noqa: E402
+import translate_api  # noqa: E402
+from client_server import extract_sources  # noqa: E402
+
+pytestmark = pytest.mark.unit
+
+
+def _urls(text: str) -> list[str]:
+    return [item["url"] for item in extract_sources(text)]
+
+
+def test_empty_and_whitespace_input() -> None:
+    assert extract_sources("") == []
+    assert extract_sources("   \n\t  ") == []
+    assert extract_sources(None) == []  # type: ignore[arg-type]
+
+
+def test_text_without_url() -> None:
+    assert _urls("这段文本没有任何链接，只有中文和 english。") == []
+
+
+def test_non_http_schemes_are_ignored() -> None:
+    text = "ftp://files.example.com/a.zip mailto:someone@example.com file:///tmp/x"
+    assert _urls(text) == []
+
+
+def test_trailing_punctuation_trimmed() -> None:
+    text = (
+        '"https://example.com/a",'
+        "(https://example.com/b)。"
+        "https://example.com/c；"
+        "https://example.com/d」"
+    )
+    assert _urls(text) == [
+        "https://example.com/a",
+        "https://example.com/b",
+        "https://example.com/c",
+        "https://example.com/d",
+    ]
+
+
+def test_host_and_scheme_lowercased_path_case_kept() -> None:
+    assert _urls("HTTPS://Example.COM/Path/To/Page") == ["https://example.com/Path/To/Page"]
+
+
+def test_trailing_slash_and_query_fragment_removed() -> None:
+    text = "https://example.com/docs/?utm_source=x&page=2#section"
+    assert _urls(text) == ["https://example.com/docs"]
+
+
+def test_root_path_trailing_slash_removed() -> None:
+    assert _urls("https://example.com/") == ["https://example.com"]
+
+
+def test_port_preserved() -> None:
+    assert _urls("http://127.0.0.1:8089/openapi.json") == ["http://127.0.0.1:8089/openapi.json"]
+
+
+def test_variants_collapse_to_one() -> None:
+    text = (
+        "https://example.com/a "
+        "https://Example.com/a/ "
+        "https://example.com/a?x=1 "
+        "https://example.com/a#frag "
+        '"https://example.com/a",'
+    )
+    assert _urls(text) == ["https://example.com/a"]
+
+
+def test_order_follows_first_occurrence() -> None:
+    text = "https://b.example.com/1 https://a.example.com/2 https://b.example.com/1"
+    assert _urls(text) == ["https://b.example.com/1", "https://a.example.com/2"]
+
+
+def test_many_duplicates_collapse() -> None:
+    text = "https://example.com/same " * 100
+    assert _urls(text) == ["https://example.com/same"]
+
+
+def test_idempotent_on_repeated_calls() -> None:
+    text = 'https://Example.com/a/?q=1 "https://example.com/b",'
+    first = extract_sources(text)
+    second = extract_sources(text)
+    assert first == second
+    assert first == [{"url": "https://example.com/a"}, {"url": "https://example.com/b"}]
+
+
+def test_output_has_only_url_field() -> None:
+    for item in extract_sources("https://example.com/a"):
+        assert set(item.keys()) == {"url"}
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ("https://example.com/a.", ["https://example.com/a"]),
+        ("https://example.com/a,", ["https://example.com/a"]),
+        ("https://example.com/a)", ["https://example.com/a"]),
+        ("https://example.com/a。", ["https://example.com/a"]),
+        ("https://example.com/a]}}", ["https://example.com/a"]),
+    ],
+)
+def test_parametrized_trailing_chars(raw: str, expected: list[str]) -> None:
+    assert _urls(raw) == expected
+
+
+# ---------------------------------------------------------------- U-16 ~ U-19、SEC-03
+
+
+def test_should_preserve_parentheses_inside_url() -> None:
+    """U-16：URL 路径中的 ASCII 括号属合法字符，不得被字符集排除。"""
+    # Arrange
+    text = "https://en.wikipedia.org/wiki/Foo_(bar) 是条目"
+
+    # Act
+    urls = _urls(text)
+
+    # Assert
+    assert urls == ["https://en.wikipedia.org/wiki/Foo_(bar)"]
+
+
+def test_should_preserve_percent_encoding_in_path() -> None:
+    """U-17：路径中的百分号编码需原样保留（查询参数按规则被剥离）。"""
+    # Arrange
+    text = "https://example.com/a%20b/%E4%B8%AD?q=%E4%B8%AD#frag"
+
+    # Act
+    urls = _urls(text)
+
+    # Assert
+    assert urls == ["https://example.com/a%20b/%E4%B8%AD"]
+
+
+def test_should_preserve_unicode_domain() -> None:
+    """U-18：Unicode 域名不做 punycode 转换，原样保留。"""
+    # Arrange
+    text = "参见 https://例子.测试/路径 获取详情"
+
+    # Act
+    urls = _urls(text)
+
+    # Assert
+    assert urls == ["https://例子.测试/路径"]
+
+
+def test_should_not_truncate_very_long_url() -> None:
+    """U-19：超长 URL（>2000 字符）应完整保留，不截断、不抛异常。"""
+    # Arrange
+    long_path = "a" * 2000
+    text = f"https://example.com/{long_path}"
+
+    # Act
+    urls = _urls(text)
+
+    # Assert
+    assert len(urls) == 1
+    assert urls[0] == text
+    assert len(urls[0]) > 2000
+
+
+def test_should_return_only_url_strings_when_html_injected() -> None:
+    """SEC-03：URL 后拼接 HTML/脚本内容时，产出仍是纯 URL 字符串，不携带可执行片段。"""
+    # Arrange
+    text = 'https://example.com/a<script>alert(1)</script> https://example.com/b"\n<img src=x>'
+
+    # Act
+    urls = _urls(text)
+
+    # Assert
+    assert urls == ["https://example.com/a", "https://example.com/b"]
+    assert all("<" not in url and ">" not in url for url in urls)
+
+
+def test_should_skip_url_when_host_is_missing() -> None:
+    """U-20：缺少主机名的伪 URL（如 http://、https:///path）应被丢弃，不进入 sources。"""
+    # Arrange
+    text = "http:// 与 https:///path 以及 https://example.com/ok"
+
+    # Act
+    urls = _urls(text)
+
+    # Assert
+    assert urls == ["https://example.com/ok"]
+
+
+def test_should_stop_url_at_escaped_newline() -> None:
+    """U-21：工具输出常是转义后的 JSON，换行为 `\\` + `n` 两字符，URL 不得跨过它继续吞。"""
+    # Arrange
+    text = 'https://a.example.com/img.png)\\n\\nNext https://b.example.com/page'
+
+    # Act
+    urls = _urls(text)
+
+    # Assert
+    assert urls == ["https://a.example.com/img.png", "https://b.example.com/page"]
+    assert all("\\" not in url for url in urls)
+
+
+def test_should_skip_unparseable_url_without_raising() -> None:
+    """U-22：方括号主机等不可解析 URL 会让 urlparse 抛 ValueError，须跳过而非中断。"""
+    # Arrange
+    text = "https://[oops/path 与 https://example.com/ok"
+
+    # Act
+    urls = _urls(text)
+
+    # Assert
+    assert urls == ["https://example.com/ok"]
+
+
+def test_should_split_markdown_link_when_urls_merge() -> None:
+    """U-23：Markdown 链接 [文字](url) 会把匹配吞成 "url](url)"，须取后段并去掉尾括号。"""
+    # Arrange
+    text = "来源：[CNBC](https://www.cnbc.com/a.html](https://www.cnbc.com/a.html)"
+
+    # Act
+    urls = _urls(text)
+
+    # Assert
+    assert urls == ["https://www.cnbc.com/a.html"]
+
+
+# ------------------------------------- M-1：覆盖率工具不计的推导式分支（迁移自 stream 用例）
+
+
+def test_should_flatten_mixed_block_list() -> None:
+    """_content_to_text：内容块列表混入非 dict 项时应逐项转文本，不抛异常。"""
+    # Arrange
+    blocks = [{"type": "text", "text": "A"}, "raw", 42]
+
+    # Act
+    text = client_server._content_to_text(blocks)
+
+    # Assert
+    assert text == "A\nraw\n42"
+
+
+def test_should_treat_block_without_text_key_as_empty() -> None:
+    """_content_to_text：内容块缺 text 键时按空串处理，不抛 KeyError。"""
+    # Arrange
+    blocks = [{"type": "image"}]
+
+    # Act
+    text = client_server._content_to_text(blocks)
+
+    # Assert
+    assert text == ""
+
+
+# ============================================================================
+# U-02 `_content_to_text` 类型矩阵
+# ============================================================================
+
+
+def test_content_to_text_should_pass_through_str() -> None:
+    """str 原样返回（不做 strip，避免改动工具输出里的空白语义）。"""
+    assert client_server._content_to_text("  原样  ") == "  原样  "
+
+
+def test_content_to_text_should_join_text_blocks_with_newline() -> None:
+    """内容块列表按块内 text 用换行拼接。"""
+    blocks = [{"type": "text", "text": "第一段"}, {"type": "text", "text": "第二段"}]
+    assert client_server._content_to_text(blocks) == "第一段\n第二段"
+
+
+def test_content_to_text_should_return_empty_for_empty_list() -> None:
+    assert client_server._content_to_text([]) == ""
+
+
+def test_content_to_text_should_stringify_scalar_and_mapping() -> None:
+    """非 str/非 list 一律走 str()：数字、None、dict 都不能抛异常。"""
+    assert client_server._content_to_text(12345) == "12345"
+    assert client_server._content_to_text(None) == "None"
+    assert client_server._content_to_text({"a": 1}) == "{'a': 1}"
+
+
+# ============================================================================
+# U-03 `Article.from_arxiv_result`（论文摘要 → 可读文本）
+# ============================================================================
+
+
+class _FakeArxivResult:
+    """最小化 arxiv.Result 替身：只提供 Article 实际读取的 4 个属性。"""
+
+    def __init__(self, links: list[str], summary: str = "第一行\n第二行\n第三行\n第四行") -> None:
+        self.links = links
+        self.title = "论文标题"
+        self.summary = summary
+        self.published = datetime(2027, 1, 1)
+
+
+def test_article_should_pick_pdf_link() -> None:
+    article = research_server.Article.from_arxiv_result(
+        _FakeArxivResult(["http://arxiv.org/abs/1234.5678v1", "http://arxiv.org/pdf/1234.5678v1"])
+    )
+    assert article.pdf_link == "http://arxiv.org/pdf/1234.5678v1"
+    assert article.published_date == "2027-01-01"
+
+
+def test_article_should_set_none_when_no_pdf_link() -> None:
+    article = research_server.Article.from_arxiv_result(_FakeArxivResult(["http://arxiv.org/abs/1"]))
+    assert article.pdf_link is None
+
+
+def test_article_str_should_show_only_first_three_summary_lines() -> None:
+    text = str(research_server.Article.from_arxiv_result(_FakeArxivResult(["http://arxiv.org/pdf/1"])))
+    assert "Title: 论文标题" in text
+    assert "PDF Url: http://arxiv.org/pdf/1" in text
+    assert "第四行" not in text
+    assert text.endswith("[...]")
+
+
+# ============================================================================
+# U-04 `first_lines`（tiktoken 分块取首段）
+# ============================================================================
+
+
+class _FakeEncoder:
+    """替身 encoder：一个字符算一个 token，避免 tiktoken 首次使用时联网下载 BPE 文件。"""
+
+    def encode(self, text: str) -> list[str]:
+        return list(text)
+
+
+def test_first_lines_should_return_first_chunk(monkeypatch) -> None:
+    monkeypatch.setattr(research_server.tiktoken, "encoding_for_model", lambda _name: _FakeEncoder())
+    text = "A" * 50 + "B" * 50
+
+    result = research_server.first_lines(text, chunk_size=20)
+
+    assert result
+    assert len(result) <= len(text)
+    assert set(result) <= {"A", "B"}
+
+
+def test_first_lines_should_keep_whole_text_when_chunk_is_large(monkeypatch) -> None:
+    monkeypatch.setattr(research_server.tiktoken, "encoding_for_model", lambda _name: _FakeEncoder())
+    assert research_server.first_lines("短文本", chunk_size=1000) == "短文本"
+
+
+# ============================================================================
+# U-05 `read_link`（urllib 取页 + 纯文本抽取）
+# ============================================================================
+
+
+class _FakeResponse:
+    """替身 urlopen 返回值：支持上下文管理器与 read()。"""
+
+    def __init__(self, body: str) -> None:
+        self._body = body.encode("utf-8")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        return None
+
+    def read(self) -> bytes:
+        return self._body
+
+
+def test_read_link_should_extract_visible_text_and_drop_script_style(monkeypatch) -> None:
+    html = (
+        "<html><head><title>T</title></head><body>"
+        "<script>var a=1;</script><style>.x{color:red}</style>"
+        "<p>第一段</p><div>第二段</div>"
+        "</body></html>"
+    )
+    monkeypatch.setattr(urllib.request, "urlopen", lambda _url: _FakeResponse(html))
+
+    text = read_link.read_link("https://example.com/page")
+
+    assert "第一段" in text
+    assert "第二段" in text
+    assert "var a=1" not in text
+    assert "color:red" not in text
+
+
+def test_read_link_should_truncate_to_ten_thousand_chars(monkeypatch) -> None:
+    html = "<p>" + ("长" * 20000) + "</p>"
+    monkeypatch.setattr(urllib.request, "urlopen", lambda _url: _FakeResponse(html))
+
+    text = read_link.read_link("https://example.com/long")
+
+    assert len(text) == 10000
+
+
+def test_read_link_should_drop_whitespace_only_data(monkeypatch) -> None:
+    """纯空白文本节点不得在结果里留下空格碎片（避免下游拼接出大量无意义空白）。"""
+    html = "<p>甲</p>   \n\t  <p>乙</p>"
+    monkeypatch.setattr(urllib.request, "urlopen", lambda _url: _FakeResponse(html))
+
+    text = read_link.read_link("https://example.com/space")
+
+    assert "甲" in text and "乙" in text
+    assert "   " not in text, f"纯空白文本节点未被忽略，结果里出现连续空白: {text!r}"
+
+
+def test_read_link_should_report_url_error(monkeypatch) -> None:
+    def _raise(_url):
+        raise urllib.error.URLError("dns fail")
+
+    monkeypatch.setattr(urllib.request, "urlopen", _raise)
+
+    assert read_link.read_link("https://bad.invalid") == "Error reading URL: <urlopen error dns fail>"
+
+
+def test_read_link_should_report_unexpected_error(monkeypatch) -> None:
+    def _raise(_url):
+        raise ValueError("boom")
+
+    monkeypatch.setattr(urllib.request, "urlopen", _raise)
+
+    assert read_link.read_link("https://example.com") == "Unexpected error: boom"
+
+
+# ============================================================================
+# U-06 `search_by_tavily`（请求构造与响应透传）
+# ============================================================================
+
+
+def test_search_by_tavily_should_build_request_and_return_raw_text(monkeypatch) -> None:
+    captured: dict = {}
+
+    class _Resp:
+        text = '{"results": []}'
+
+    def _fake_request(method, url, json=None, headers=None, **_kwargs):  # noqa: A002 - 对齐被测调用签名
+        captured.update(method=method, url=url, json=json, headers=headers)
+        return _Resp()
+
+    monkeypatch.setattr(requests, "request", _fake_request)
+
+    result = search_api.search_by_tavily("MCP")
+
+    assert result == '{"results": []}'
+    assert captured["method"] == "POST"
+    assert captured["url"] == "https://api.tavily.com/search"
+    assert captured["headers"]["Authorization"] == f"Bearer {search_api.tavily_api_key}"
+    assert captured["json"]["query"] == "MCP"
+    assert captured["json"]["max_results"] == 2
+
+
+# ============================================================================
+# U-07 `translate_text`（提示词与返回值处理）
+# ============================================================================
+
+
+def test_translate_text_should_send_target_language_and_strip(monkeypatch) -> None:
+    captured: dict = {}
+
+    class _Resp:
+        content = "  你好  "
+
+    class _LLM:
+        def invoke(self, prompt):
+            captured["prompt"] = prompt
+            return _Resp()
+
+    monkeypatch.setattr(translate_api, "llm", _LLM())
+
+    assert translate_api.translate_text("hello", target_language="zh") == "你好"
+    assert "zh" in captured["prompt"]
+    assert "hello" in captured["prompt"]
+
+
+# ============================================================================
+# U-08 `search_by_serpapi`（备用检索通道，当前未被 MCP 工具暴露）
+# ============================================================================
+
+
+def test_search_by_serpapi_should_pass_params_and_dump_data(monkeypatch) -> None:
+    captured: dict = {}
+
+    class _Result:
+        data = [{"title": "A", "link": "https://example.com/a"}]
+
+    def _fake_search(params):
+        captured.update(params)
+        return _Result()
+
+    monkeypatch.setattr(search_api.serpapi, "search", _fake_search)
+
+    out = search_api.search_by_serpapi("MCP")
+
+    assert json.loads(out) == [{"title": "A", "link": "https://example.com/a"}]
+    assert captured["q"] == "MCP"
+    assert captured["engine"] == "google"
+    assert captured["api_key"] == search_api.serpapi_key

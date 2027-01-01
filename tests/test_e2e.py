@@ -1,7 +1,7 @@
-r"""容器编排集成检查（真实 Docker，默认不执行）。
+r"""L7 端到端测试：容器编排全链路（真实 Docker，默认不执行）。
 
 运行方式：
-    .venv/bin/python -m pytest -q -m integration --no-cov tests/test_container_compose.py
+    .venv/bin/python -m pytest -q -m e2e --no-cov
 
 前置条件（不满足直接 fail，**不用 skip**——skip 会让退出码变绿，重演"门禁看起来存在、实际是空"）：
     1. Docker daemon 可用
@@ -64,8 +64,8 @@ MCP_HOST=0.0.0.0。默认值仍是 127.0.0.1，保持本机行为与最小暴露
 设计约束（与 AGENTS.md §4 一致）
 ================================================================================
 
-    - pytestmark = integration：默认被 pytest.ini 的 -m "not integration" 排除，
-      不影响离线门禁与覆盖率统计
+    - pytestmark = e2e：默认被 pytest.ini 的 -m "not e2e" 排除，
+      不影响离线门禁与覆盖率统计（迁移前用的是 integration marker，按分层要求改为 e2e）
     - 使用独立 compose project（doc-test），不干扰开发者手工启动的容器
     - 端口走环境变量，本机端口被占用时无需改仓库
     - 健康检查用轮询而非固定 sleep，避免 flaky 也避免拖慢
@@ -84,7 +84,7 @@ from pathlib import Path
 import pytest
 import requests
 
-pytestmark = pytest.mark.integration
+pytestmark = pytest.mark.e2e
 
 # 独立 project name：与开发者手工 docker compose up 启动的容器隔离，互不影响
 COMPOSE_PROJECT = "doc-test"
