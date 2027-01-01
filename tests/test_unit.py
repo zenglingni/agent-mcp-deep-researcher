@@ -16,6 +16,7 @@ r"""L1 单元测试：纯函数级行为（变更 20270101-test-pyramid）。
 import json
 import logging
 import os
+import re
 import urllib.error
 import urllib.request
 from datetime import datetime
@@ -702,6 +703,52 @@ def test_format_source_should_ignore_blank_title() -> None:
 
 
 def test_format_source_should_fall_back_when_url_unparsable_or_absent() -> None:
-    """U-UI-04：无 netloc 时回退原始 url；url 与 title 均缺失时回退占位文案。"""
+    """U-UI-04：无 netloc 时回退原始 url；url 与 title 均缺失时回退占位文案。
+
+    20270101-ui-zh-cn-auth 修正：占位文案中文化，`Unknown source` → 「未知来源」。
+    """
     assert streamlit_app._format_source({"url": "not a url"}) == "not a url"
-    assert streamlit_app._format_source({}) == "Unknown source"
+    assert streamlit_app._format_source({}) == "未知来源"
+
+
+# 允许出现在界面上的英文：专有名词与协议名（方案 §6 白名单）
+_LATIN_WHITELIST = {"MCP", "ReAct", "LangGraph", "Markdown", "RAG", "Agent", "Tavily", "arXiv"}
+
+
+def _english_runs(text: str) -> list[str]:
+    """取出文本中「两个及以上连续英文单词」的片段，用于识别英文句子残留。"""
+    stripped = re.sub(r"\{[^}]*\}", " ", text)          # 先去掉 format 占位符
+    runs = re.findall(r"[A-Za-z][A-Za-z \-]{2,}", stripped)
+    return [run.strip() for run in runs if len(run.split()) >= 2]
+
+
+def test_ui_text_should_contain_no_english_sentences() -> None:
+    """U-ZH-01（20270101-ui-zh-cn-auth）：界面文案表不得残留英文句子。
+
+    判据：去掉 format 占位符后，不存在「两个及以上连续英文单词」的片段。
+    专有名词（MCP / ReAct / Markdown 等）是单词级，不会命中。
+    """
+    offenders = {
+        key: run
+        for key, value in streamlit_app.UI_TEXT.items()
+        for run in _english_runs(value)
+    }
+
+    assert offenders == {}
+
+
+def test_example_topics_should_be_chinese() -> None:
+    """U-ZH-02：三个示例主题必须是中文，且仍可用于新建报告。"""
+    assert len(streamlit_app.EXAMPLE_TOPICS) == 3
+    offenders = [topic for topic in streamlit_app.EXAMPLE_TOPICS if _english_runs(topic)]
+    assert offenders == []
+
+
+def test_depth_and_format_labels_should_keep_english_enum_values() -> None:
+    """U-ZH-03：显示值中文化，但提交给接口的枚举必须保持英文（方案 §6）。"""
+    assert set(streamlit_app.DEPTH_LABELS) == {"shallow", "medium", "deep"}
+    assert set(streamlit_app.FORMAT_LABELS) == {"markdown", "text"}
+    assert all(not _english_runs(label) for label in streamlit_app.DEPTH_LABELS.values())
+    assert streamlit_app.DEPTH_LABELS["medium"] == "中"
+    assert streamlit_app.FORMAT_LABELS["text"] == "纯文本"
+

@@ -700,6 +700,8 @@ def test_streamlit_should_show_welcome_when_no_report(repo_root) -> None:
     20270101-ui-redesign 修正：空状态由「一句 st.info 提示」升级为
     「引导文案（st.markdown）+ 3 个示例主题按钮」，故断言从 `at.info` 改为 `at.markdown`
     与按钮集合；同时校验 CSS 注入块确实进入渲染输出。
+    20270101-ui-zh-cn-auth 修正：文案中文化，断言由英文 `Pick a starting point` 改为中文
+    「选一个起点」（spec §5.1 已登记，红→绿证据见 test-plan.md）。
     """
     import streamlit_app
     from streamlit.testing.v1 import AppTest
@@ -712,7 +714,7 @@ def test_streamlit_should_show_welcome_when_no_report(repo_root) -> None:
     # 样式块注入点存在（只能证明「注入了」，能否在浏览器生效需人工目视）
     assert "stAppViewContainer" in rendered
     # 引导文案以 muted caption 呈现
-    assert any("Pick a starting point" in item.value for item in at.caption)
+    assert any("选一个起点" in item.value for item in at.caption)
     # 3 个示例主题必须都可点击（侧栏 New Report 也在 at.button 里，故用包含关系）
     labels = {item.label for item in at.button}
     assert set(streamlit_app.EXAMPLE_TOPICS) <= labels
@@ -723,15 +725,15 @@ def test_streamlit_new_report_should_expose_form(repo_root) -> None:
 
     20270101-ui-redesign 修正：输入框 label 由 `Research Topic` 改为句首大写的
     `Research topic`；`Clear` 降级为表单外的次操作按钮（key=`clear_btn`）。
-    按钮文案不变。
+    20270101-ui-zh-cn-auth 修正：label 中文化为「研究主题」，按钮为「生成报告」/「清空」。
     """
     at = _new_report_app(repo_root)
 
     assert not at.exception
-    assert [item.label for item in at.text_input] == ["Research topic"]
+    assert [item.label for item in at.text_input] == ["研究主题"]
     labels = [item.label for item in at.button]
-    assert "Generate Report" in labels
-    assert "Clear" in labels
+    assert "生成报告" in labels
+    assert "清空" in labels
 
 
 def test_streamlit_should_render_report_and_sources(repo_root, monkeypatch) -> None:
@@ -749,7 +751,7 @@ def test_streamlit_should_render_report_and_sources(repo_root, monkeypatch) -> N
 
     at = _new_report_app(repo_root)
     at.text_input[0].set_value("MCP 是什么")
-    at.button(key="FormSubmitter:research_form-Generate Report").click().run()
+    at.button(key="FormSubmitter:research_form-生成报告").click().run()
 
     assert not at.exception
     # 报告正文与来源列表都以 Markdown 元素呈现（来源在 Sources 标签页内）
@@ -769,7 +771,7 @@ def test_streamlit_should_surface_server_error(repo_root, monkeypatch) -> None:
 
     at = _new_report_app(repo_root)
     at.text_input[0].set_value("MCP 是什么")
-    at.button(key="FormSubmitter:research_form-Generate Report").click().run()
+    at.button(key="FormSubmitter:research_form-生成报告").click().run()
 
     assert not at.exception
     assert any("模型额度已用尽" in item.value for item in at.error)
@@ -785,10 +787,10 @@ def test_streamlit_should_flag_empty_response(repo_root, monkeypatch) -> None:
 
     at = _new_report_app(repo_root)
     at.text_input[0].set_value("MCP 是什么")
-    at.button(key="FormSubmitter:research_form-Generate Report").click().run()
+    at.button(key="FormSubmitter:research_form-生成报告").click().run()
 
     assert not at.exception
-    assert any("empty response" in item.value.lower() for item in at.error)
+    assert any("空响应" in item.value for item in at.error)
 
 
 def test_streamlit_should_report_api_connection_failure(repo_root, monkeypatch) -> None:
@@ -804,12 +806,13 @@ def test_streamlit_should_report_api_connection_failure(repo_root, monkeypatch) 
 
     at = _new_report_app(repo_root)
     at.text_input[0].set_value("MCP 是什么")
-    at.button(key="FormSubmitter:research_form-Generate Report").click().run()
+    at.button(key="FormSubmitter:research_form-生成报告").click().run()
 
     assert not at.exception
     messages = [item.value for item in at.error]
-    assert any("Error connecting to API" in msg for msg in messages)
-    assert any("Failed to connect" in msg for msg in messages)
+    # 中文化后两处文案合并为同一句式，需分别匹配（请求层 / 最终态）
+    assert any("无法连接研究服务：" in msg for msg in messages)
+    assert any("无法连接研究服务，请确认服务已启动。" in msg for msg in messages)
 
 
 def test_streamlit_clear_button_should_reset_report(repo_root, monkeypatch) -> None:
@@ -827,14 +830,14 @@ def test_streamlit_clear_button_should_reset_report(repo_root, monkeypatch) -> N
 
     at = _new_report_app(repo_root)
     at.text_input[0].set_value("MCP 是什么")
-    at.button(key="FormSubmitter:research_form-Generate Report").click().run()
+    at.button(key="FormSubmitter:research_form-生成报告").click().run()
     assert any(item.value for item in at.markdown)
 
     at.button(key="clear_btn").click().run()
 
     assert not at.exception
     assert at.session_state["reports"][1]["content"] == ""
-    assert any("Enter a research topic" in item.value for item in at.info)
+    assert any("输入研究主题" in item.value for item in at.info)
 
 
 def test_streamlit_example_topic_should_prefill_form(repo_root, monkeypatch) -> None:
@@ -896,7 +899,7 @@ def test_streamlit_should_strip_stream_marker_from_report_body(repo_root, monkey
 
     at = _new_report_app(repo_root)
     at.text_input[0].set_value("MCP 是什么")
-    at.button(key="FormSubmitter:research_form-Generate Report").click().run()
+    at.button(key="FormSubmitter:research_form-生成报告").click().run()
 
     assert not at.exception
     # 正文与来源仍要正常解析（不能为了去标记而吞掉内容）
