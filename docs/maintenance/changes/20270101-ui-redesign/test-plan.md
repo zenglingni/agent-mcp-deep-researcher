@@ -110,4 +110,4 @@ FAILED tests/test_unit.py::test_format_source_should_strip_www_prefix
 
 | # | 现象 | 证据 | 影响 |
 | --- | --- | --- | --- |
-| D-1 | 报告正文末尾会渲染协议分界符 `ENDOFTEXTSTREAM` | 用真实分帧（`# 标题` / 正文 / `ENDOFTEXTSTREAM` / sources JSON）驱动 UI，`session_state["reports"][1]["content"]` 为 `'# 标题\n正文。\n\nENDOFTEXTSTREAM\n'`，且该文本进入 `st.markdown` | 每份报告末尾多一行无意义大写串，直接影响阅读观感；修复点在流式解析循环内，本次 spec §4.2 已声明不改该逻辑 |
+| D-1 | 报告正文末尾会渲染协议分界符 `ENDOFTEXTSTREAM` | 用真实分帧（`# 标题` / 正文 / `ENDOFTEXTSTREAM` / sources JSON）驱动 UI，`session_state["reports"][1]["content"]` 为 `'# 标题\n正文。\n\nENDOFTEXTSTREAM\n'`，且该文本进入 `st.markdown` | 每份报告末尾多一行无意义大写串，直接影响阅读观感；修复点在流式解析循环内，本次 spec §4.2 已声明不改该逻辑。**后续：已由 `20270101-fix-ui-stream-marker` 立项修复（C-19）** |
