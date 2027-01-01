@@ -13,8 +13,9 @@ r"""L1 单元测试：纯函数级行为（变更 20270101-test-pyramid）。
 `_content_to_text` 两条来自原 `tests/test_research_stream.py`（同样逐字未改）。
 """
 
-import os
 import json
+import logging
+import os
 import urllib.error
 import urllib.request
 from datetime import datetime
@@ -609,3 +610,67 @@ def test_lazy_import_table_should_cover_only_heavy_dependencies() -> None:
         "Agent": ("browser_use", "Agent"),
         "DocumentConverter": ("docling.document_converter", "DocumentConverter"),
     }
+
+
+# ============================================================================
+# U-07 tiktoken 不可用时的降级行为（变更 20270101-fix-tiktoken-offline）
+#
+# 缺陷：`first_lines()` 每次调用都执行 `tiktoken.encoding_for_model('gpt-4')`，
+#       而该调用首次需要联网下载 cl100k_base.tiktoken。离线/受限网络环境下
+#       实测抛 ConnectTimeout，导致 get_article_preview 工具完全不可用。
+#
+# 要求：① 不可用时不得把异常抛给工具调用方，必须降级返回内容
+#       ② 降级只能告警一次且结果被缓存（否则离线时每次调用都卡一次网络超时）
+# ============================================================================
+
+
+def _raise_offline(_name):
+    """替身：模拟离线环境下 tiktoken 取编码器失败。"""
+    raise ConnectionError("offline: 无法下载 cl100k_base.tiktoken")
+
+
+def test_first_lines_should_degrade_when_encoder_unavailable(monkeypatch) -> None:
+    """U-07a：encoder 取不到时必须降级返回内容，不能让工具整条不可用。"""
+    monkeypatch.setattr(research_server.tiktoken, "encoding_for_model", _raise_offline)
+
+    result = research_server.first_lines("A" * 500, chunk_size=20)
+
+    # 降级后仍必须返回非空、且确实只返回首段（不是整篇）
+    assert result
+    assert 0 < len(result) < 500
+
+
+def test_first_lines_should_warn_once_and_reuse_degraded_encoder(monkeypatch, caplog) -> None:
+    """U-07b：降级只告警一次，且失败结果被缓存——离线时不能每次都卡一次超时。"""
+    calls = {"count": 0}
+
+    def _counting_offline(_name):
+        calls["count"] += 1
+        raise ConnectionError("offline")
+
+    monkeypatch.setattr(research_server.tiktoken, "encoding_for_model", _counting_offline)
+
+    with caplog.at_level(logging.WARNING, logger="research_server"):
+        research_server.first_lines("A" * 100, chunk_size=10)
+        research_server.first_lines("B" * 100, chunk_size=10)
+
+    assert calls["count"] == 1, "降级结果未缓存：每次调用都重新尝试联网"
+    warnings = [record for record in caplog.records if "降级" in record.getMessage()]
+    assert len(warnings) == 1, f"降级告警应恰好 1 条，实际 {len(warnings)} 条"
+
+
+def test_first_lines_should_use_real_encoder_when_available(monkeypatch) -> None:
+    """U-07c：encoder 可用时不得降级——在线语义（按 token 计量）必须保持不变。"""
+    used = {"fake": False}
+
+    class _RealLikeEncoder:
+        def encode(self, text: str) -> list[int]:
+            used["fake"] = True
+            # 两个字符算一个 token，与"字符降级"的 1:1 语义可区分
+            return list(range(len(text) // 2))
+
+    monkeypatch.setattr(research_server.tiktoken, "encoding_for_model", lambda _name: _RealLikeEncoder())
+
+    research_server.first_lines("A" * 200, chunk_size=20)
+
+    assert used["fake"] is True, "encoder 可用时仍走了降级分支"
