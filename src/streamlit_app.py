@@ -18,6 +18,11 @@ load_dotenv()
 # API endpoint
 API_URL = os.environ.get("API_URL", "http://localhost:8080")
 
+# 流式响应分界符：与 client_server.py:265 的 `yield f"\nENDOFTEXTSTREAM\n{json}"` 必须一致。
+# 不 import client_server 共享该字面量——那会把 fastapi / langchain / MCP 客户端拉进 UI 进程。
+# 该行只用于分帧，不属于报告内容，解析时必须跳过。
+STREAM_MARKER = "ENDOFTEXTSTREAM"
+
 # ---------------------------------------------------------------------------
 # 表现层（变更 20270101-ui-redesign）
 #
@@ -375,6 +380,9 @@ def main():
                         # The server sends text chunks for the report, and a final JSON string for sources
                         for line_bytes in response_stream.iter_lines():
                             line = line_bytes.decode('utf-8')
+                            # 分界符是协议帧，不是报告内容：跳过它，否则会渲染成正文最后一行
+                            if line.strip() == STREAM_MARKER:
+                                continue
                             # Try to parse as JSON. If it's the sources dict, it will parse.
                             try:
                                 # Check if the line is the JSON object for sources
