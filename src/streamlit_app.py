@@ -24,12 +24,15 @@ API_URL = os.environ.get("API_URL", "http://localhost:8080")
 STREAM_MARKER = "ENDOFTEXTSTREAM"
 
 # ---------------------------------------------------------------------------
-# 表现层（变更 20270101-ui-redesign）
+# 表现层（变更 20270101-ui-redesign / 20270101-ui-vivid）
 #
-# 设计取向：技术备忘录排版——纸色底、衬线正文、单一深青强调色、无卡片/阴影/渐变。
+# 设计取向：明亮通透的年轻化配色 + 紧致间距；组件结构与信息架构不变，只调色彩与间距。
 # 只通过 CSS 注入实现，不新增 .streamlit/config.toml（避免影响仓库其他 Streamlit 应用），
 # 也不引入任何依赖（不 @import 外部字体，靠系统字体栈回退）。
 # 选择器基于 data-testid / data-baseweb，Streamlit 大版本改名时样式会静默降级，功能不受影响。
+#
+# 【20270101-ui-vivid 变更】本块内所有色值与间距都收敛到 :root 的令牌，
+# 每个令牌后用注释标出「旧值 → 新值」，便于逐项回滚与对照。
 # ---------------------------------------------------------------------------
 _CSS = """
 <style>
@@ -278,17 +281,64 @@ hr, [data-testid="stSidebar"] hr { border-color: var(--rule); margin: 8px 0; }  
 
 _HEADER = (
     '<div class="memo-head">'
-    "<h1>Deep Research</h1>"
-    "<p>Generate a sourced research memo on any topic</p>"
+    "<h1>深度研究</h1>"
+    "<p>为任意主题生成带来源的研究备忘</p>"
     "</div>"
 )
 
 # 空状态的可点击起点：只用本仓库相关题目，避免空泛示例
 EXAMPLE_TOPICS = (
-    "Why MCP became the tool standard for agents",
-    "LangGraph vs. a plain ReAct loop",
-    "Metrics that actually work for RAG evaluation",
+    "MCP 为何成为 Agent 的工具标准",
+    "LangGraph 与手写 ReAct 循环的取舍",
+    "RAG 评测真正可用的指标",
 )
+
+# 界面文案集中表（变更 20270101-ui-zh-cn-auth §6）：中文单语，不引入 i18n 框架（ADR-003）。
+# 约定：值为面向用户的成品文案；含 {} 的为 format 模板，参数名写在键名里。
+# 专有名词（MCP / ReAct / LangGraph / Markdown / RAG）保留英文，其余一律中文。
+UI_TEXT = {
+    "page_title": "深度研究",
+    "new_report": "新建报告",
+    "report_list_label": "选择报告",
+    "report_default_title": "报告 {report_id}（{timestamp}）",
+    "settings": "设置",
+    "depth_label": "研究深度",
+    "depth_help": "控制检索与写作的详细程度",
+    "format_label": "输出格式",
+    "format_help": "报告的呈现格式",
+    "empty_title": "#### 开始一份研究备忘",
+    "empty_caption": "选一个起点，或从侧栏新建空白备忘。",
+    "topic_label": "研究主题",
+    "topic_placeholder": "例如：MCP 服务如何向 Agent 暴露工具？",
+    "generate": "生成报告",
+    "clear": "清空",
+    "spinner": "正在检索并生成报告，通常需要几十秒到数分钟…",
+    "report_title": "研究报告：{topic}",
+    "report_meta": "{timestamp} · {count} 条来源",
+    "tab_report": "报告",
+    "tab_sources": "来源",
+    "download": "下载 Markdown",
+    "no_sources": "本次报告未解析到可用来源。",
+    "prompt_idle": "输入研究主题后点击「生成报告」。",
+    "footer": "报告由语言模型生成，引用前请核实来源。",
+    "unknown_source": "未知来源",
+    # 错误与异常（error_* 用于 st.error，body_* 写入报告正文）
+    "error_connect": "无法连接研究服务：{error}",
+    "error_unexpected": "发生未预期的错误：{error}",
+    "error_server": "服务端返回错误：{error}",
+    "error_empty": "服务端返回了空响应。",
+    "error_stream": "读取流式响应失败：{error}",
+    "error_process": "处理流式响应失败：{error}",
+    "error_unreachable": "无法连接研究服务，请确认服务已启动。",
+    "body_error": "错误：{error}",
+    "body_empty": "错误：空响应",
+    "body_stream": "错误：无法读取报告流。{error}",
+    "body_unreachable": "错误：无法连接研究服务",
+}
+
+# 显示值 → 提交值分离：界面显示中文/品牌写法，请求体仍是英文枚举（方案 §6）
+DEPTH_LABELS = {"shallow": "浅", "medium": "中", "deep": "深"}
+FORMAT_LABELS = {"markdown": "Markdown", "text": "纯文本"}
 
 
 def _format_source(source: dict) -> str:
@@ -300,7 +350,7 @@ def _format_source(source: dict) -> str:
     url = str(source.get("url") or "")
     host = urlparse(url).netloc
     domain = host[4:] if host.startswith("www.") else host
-    label = domain or url or "Unknown source"
+    label = domain or url or UI_TEXT["unknown_source"]
     title = str(source.get("title") or "").strip()
     return f"{label} · {title}" if title else label
 
@@ -320,10 +370,10 @@ def query_research_api(topic, depth="medium", format="markdown"):
         # The actual processing will happen where this function is called.
         return response
     except requests.exceptions.RequestException as e:
-        st.error(f"Error connecting to API: {e}")
+        st.error(UI_TEXT["error_connect"].format(error=e))
         return None
     except Exception as e:
-        st.error(f"An unexpected error occurred: {e}")
+        st.error(UI_TEXT["error_unexpected"].format(error=e))
         # 只记异常类型：异常文本可能含接口地址等信息，默认级别不落盘
         logger.warning("查询研究接口时发生异常：%s", type(e).__name__)
         return None
@@ -341,7 +391,7 @@ def _start_report(draft_topic=""):
     new_id = st.session_state.next_report_id
     timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     st.session_state.reports[new_id] = {
-        "title": f"Report {new_id} ({timestamp})",
+        "title": UI_TEXT["report_default_title"].format(report_id=new_id, timestamp=timestamp),
         "content": "",
         "sources": [],
         "timestamp": timestamp
@@ -355,7 +405,7 @@ def _start_report(draft_topic=""):
 def main():
     # Set up the page
     st.set_page_config(
-        page_title="Deep Research",
+        page_title=UI_TEXT["page_title"],
         page_icon="📚",
         layout="wide"
     )
@@ -380,7 +430,7 @@ def main():
     # Sidebar: 只有「新建 / 报告列表 / 设置」三块，不再各自加标题
     with st.sidebar:
         # New report button
-        if st.button("New Report", key="new_report_btn"):
+        if st.button(UI_TEXT["new_report"], key="new_report_btn"):
             _start_report()
 
         # Display list of reports
@@ -392,7 +442,7 @@ def main():
         if report_options:
             selected_report = str(st.session_state.current_report_id or list(report_options.keys())[0])
             selected_report = st.radio(
-                "Select a report:",
+                UI_TEXT["report_list_label"],
                 options=list(report_options.keys()),
                 format_func=lambda x: report_options[x],
                 label_visibility="collapsed",
@@ -405,26 +455,28 @@ def main():
 
         # Settings
         st.divider()
-        st.caption("Settings")
+        st.caption(UI_TEXT["settings"])
         research_depth = st.select_slider(
-            "Research depth",
-            options=["shallow", "medium", "deep"],
+            UI_TEXT["depth_label"],
+            options=list(DEPTH_LABELS),
             value="medium",
-            help="Controls how detailed the research will be"
+            format_func=lambda value: DEPTH_LABELS[value],
+            help=UI_TEXT["depth_help"],
         )
 
         output_format = st.radio(
-            "Output format",
-            options=["markdown", "text"],
+            UI_TEXT["format_label"],
+            options=list(FORMAT_LABELS),
             index=0,
-            help="Format of the generated report"
+            format_func=lambda value: FORMAT_LABELS[value],
+            help=UI_TEXT["format_help"],
         )
 
     # Main content area
     if not st.session_state.reports:
         # 空状态：一行引导 + 三个可点击起点，替掉原来只有一句 st.info 的空页
-        st.markdown("#### Start a research memo")
-        st.caption("Pick a starting point below, or create a blank memo from the sidebar.")
+        st.markdown(UI_TEXT["empty_title"])
+        st.caption(UI_TEXT["empty_caption"])
         example_columns = st.columns(len(EXAMPLE_TOPICS))
         for index, (column, example_topic) in enumerate(zip(example_columns, EXAMPLE_TOPICS)):
             with column:
@@ -437,14 +489,14 @@ def main():
         # Input form：Submit 才是主操作；Clear 放到表单外，避免与主按钮同级误触发
         with st.form("research_form"):
             topic = st.text_input(
-                "Research topic",
+                UI_TEXT["topic_label"],
                 value=st.session_state.draft_topic,
-                placeholder="e.g. How do MCP servers expose tools to an agent?",
+                placeholder=UI_TEXT["topic_placeholder"],
                 key=f"topic_input_{st.session_state.current_report_id}",
             )
-            submit_button = st.form_submit_button("Generate Report", type="primary", width="stretch")
+            submit_button = st.form_submit_button(UI_TEXT["generate"], type="primary", width="stretch")
 
-        clear_button = st.button("Clear", key="clear_btn")
+        clear_button = st.button(UI_TEXT["clear"], key="clear_btn")
 
 
         if submit_button and topic:
@@ -452,7 +504,7 @@ def main():
             current_report_content = ""
             current_report_sources = []
             
-            with st.spinner("Researching and generating report... This may take a few minutes."):
+            with st.spinner(UI_TEXT["spinner"]):
                 response_stream = query_research_api(topic, research_depth, output_format)
 
                 if response_stream:
@@ -474,8 +526,8 @@ def main():
                                     # 否则会被当作 sources 处理后只剩一句 "Empty response"
                                     if isinstance(sources_data, dict) and sources_data.get("error"):
                                         server_error = str(sources_data["error"])
-                                        st.error(f"服务端返回错误：{server_error}")
-                                        current_report_content = f"Error: {server_error}"
+                                        st.error(UI_TEXT["error_server"].format(error=server_error))
+                                        current_report_content = UI_TEXT["body_error"].format(error=server_error)
                                         break
                                     if isinstance(sources_data, dict) and 'sources' in sources_data:
                                         current_report_sources = sources_data.get("sources", [])
@@ -497,29 +549,29 @@ def main():
                         report_placeholder.markdown(current_report_content)
 
                         if not current_report_content and not current_report_sources:
-                            st.error("Received empty response from server.")
-                            current_report_content = "Error: Empty response."
+                            st.error(UI_TEXT["error_empty"])
+                            current_report_content = UI_TEXT["body_empty"]
                             report_placeholder.markdown(current_report_content)
 
                     except requests.exceptions.RequestException as e:
-                        st.error(f"Error during streaming: {e}")
-                        current_report_content = f"Error: Could not stream report. {e}"
+                        st.error(UI_TEXT["error_stream"].format(error=e))
+                        current_report_content = UI_TEXT["body_stream"].format(error=e)
                         report_placeholder.markdown(current_report_content)
                     except Exception as e:
-                        st.error(f"Error processing streamed response: {e}")
-                        current_report_content = f"Error: {e}"
+                        st.error(UI_TEXT["error_process"].format(error=e))
+                        current_report_content = UI_TEXT["body_error"].format(error=e)
                         report_placeholder.markdown(current_report_content)
 
                     # Update the current report in session state
                     current_report["content"] = current_report_content
                     current_report["sources"] = current_report_sources
-                    current_report["title"] = f"Report on: {topic}"
+                    current_report["title"] = UI_TEXT["report_title"].format(topic=topic)
                     current_report["timestamp"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
                     st.session_state.reports[st.session_state.current_report_id] = current_report
                     st.rerun() # Rerun to update the display properly after spinner
                 else:
-                    st.error("Failed to connect to the research API.")
-                    current_report["content"] = "Error: Could not connect to API."
+                    st.error(UI_TEXT["error_unreachable"])
+                    current_report["content"] = UI_TEXT["body_unreachable"]
                     report_placeholder.markdown(current_report["content"])
 
         if clear_button:
@@ -531,12 +583,12 @@ def main():
         if current_report["content"]:
             st.markdown(f"### {current_report['title']}")
             st.markdown(
-                f'<p class="memo-meta">{current_report["timestamp"]} · {len(current_report["sources"])} sources</p>',
+                f'<p class="memo-meta">{UI_TEXT["report_meta"].format(timestamp=current_report["timestamp"], count=len(current_report["sources"]))}</p>',
                 unsafe_allow_html=True,
             )
 
             # Display tabs for report and sources
-            tab1, tab2 = st.tabs(["Report", "Sources"])
+            tab1, tab2 = st.tabs([UI_TEXT["tab_report"], UI_TEXT["tab_sources"]])
 
             with tab1:
                 st.markdown(current_report["content"])
@@ -544,7 +596,7 @@ def main():
                 # Download button
                 report_filename = f"report_{st.session_state.current_report_id}_{datetime.datetime.now().strftime('%Y%m%d_%H%M')}.md"
                 st.download_button(
-                    label="Download Markdown",
+                    label=UI_TEXT["download"],
                     data=current_report["content"],
                     file_name=report_filename,
                     mime="text/markdown"
@@ -559,12 +611,12 @@ def main():
                     ]
                     st.markdown("\n".join(source_lines))
                 else:
-                    st.info("No sources found for this report.")
+                    st.info(UI_TEXT["no_sources"])
         else:
-            st.info("Enter a research topic and click 'Generate Report' to create a new report.")
+            st.info(UI_TEXT["prompt_idle"])
 
     # Footer：去掉技术栈字样，只留必要的使用提醒
-    st.caption("Reports are generated by a language model. Verify sources before citing.")
+    st.caption(UI_TEXT["footer"])
 
 
 if __name__ == "__main__":
