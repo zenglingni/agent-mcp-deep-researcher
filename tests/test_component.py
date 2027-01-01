@@ -869,3 +869,40 @@ def test_streamlit_save_report_should_write_utf8(tmp_path) -> None:
 
     assert streamlit_app.save_report("# 中文标题", str(target)) == str(target)
     assert target.read_text(encoding="utf-8") == "# 中文标题"
+
+
+# client_server.py:265 的线上分帧形态是 `\nENDOFTEXTSTREAM\n{json}`
+_MARKER = "ENDOFTEXTSTREAM"
+
+
+def test_streamlit_should_strip_stream_marker_from_report_body(repo_root, monkeypatch) -> None:
+    """C-19（20270101 缺陷回归）：协议分界符不得出现在正文与导出内容里。
+
+    旧实现按「非 JSON 行即正文」拼接，`iter_lines()` 把分界符切成独占一行后就被计入
+    content，于是每份报告末尾多一行全大写串，并随 Download Markdown 一起导出。
+    """
+    import requests
+    import streamlit_app
+
+    lines = [
+        "# 报告标题",
+        "正文第一段。",
+        "",
+        _MARKER,
+        '{"report_complete": true, "sources": [{"url": "https://example.com/a"}]}',
+    ]
+    monkeypatch.setattr(requests, "post", lambda *a, **k: _StreamResponse(lines))
+    monkeypatch.setattr(streamlit_app.st, "rerun", lambda: None)
+
+    at = _new_report_app(repo_root)
+    at.text_input[0].set_value("MCP 是什么")
+    at.button(key="FormSubmitter:research_form-Generate Report").click().run()
+
+    assert not at.exception
+    # 正文与来源仍要正常解析（不能为了去标记而吞掉内容）
+    rendered = "\n".join(item.value for item in at.markdown)
+    assert "报告标题" in rendered
+    assert "https://example.com/a" in rendered
+    # 分界符不得进入渲染输出，也不得进入会话里的正文（导出文件取的就是它）
+    assert _MARKER not in rendered
+    assert _MARKER not in at.session_state["reports"][1]["content"]
