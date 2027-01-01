@@ -81,18 +81,22 @@
 
 ## 3. 既有用例迁移映射（硬性：零丢失）
 
-| 原文件 | 原用例（函数名） | 迁入层 | 迁入文件 | 断言是否改动 |
-| --- | --- | --- | --- | --- |
-| `test_extract_sources.py` | 全部 23 条（`test_empty_and_whitespace_input` … `test_should_split_markdown_link_when_urls_merge`） | L1 单元 | `test_unit.py` | 否 |
-| `test_sources_extraction.py` | `test_sources_no_trailing_punctuation` / `test_sources_only_from_tool_output` / `test_sources_normalized_and_deduplicated` | L1 单元 | `test_unit.py` | 否 |
-| `test_research_stream.py` | 分帧与元数据：`test_success_path_contract`、`test_error_branch_keeps_marker_and_flags_incomplete`、`test_should_expose_exact_metadata_keys_on_success/on_error`、`test_should_emit_heartbeat_before_report_content`、`test_should_stay_parseable_by_legacy_client_heuristic`、`test_should_reject_request_without_topic`、`test_should_default_mcp_url_when_env_absent` | L3 契约 | `test_contract.py` | 否 |
-| `test_research_stream.py` | 装配与来源抽取：`test_body_urls_not_counted_as_sources`、`test_should_skip_empty_chunks_when_model_returns_blank_pieces`、`test_empty_tool_output_does_not_crash`、`test_should_merge_urls_from_multiple_tool_messages`、`test_should_ignore_urls_from_non_tool_messages`、`test_should_extract_url_when_tool_content_is_block_list`、`test_should_return_all_sources_when_report_is_large`、`test_should_keep_sources_subset_of_tool_output`、`test_should_tolerate_scalar_tool_content_without_crashing`、`test_should_pass_recursion_limit_and_topic_to_agent`、`test_should_bind_model_tools_and_inject_gathered_info_into_report_prompt`、`test_should_flatten_mixed_block_list`、`test_should_treat_block_without_text_key_as_empty`、`test_should_skip_tool_message_without_content_attribute`、`test_should_skip_tool_message_with_empty_content`、`test_should_fall_back_to_medium_depth_instruction`、`test_should_pass_format_into_report_prompt` | L2 组件 | `test_component.py` | 否 |
-| `test_integration_smoke.py` | `test_should_discover_all_mcp_tools` / `test_should_generate_real_report` | L6 集成 | `test_integration.py` | 否（marker 保持 `integration`） |
-| `test_container_compose.py` | 全部 10 条（`test_three_services_running` … `test_browser_server_url_injected`） | L7 E2E | `test_e2e.py` | 否（marker `integration`→`e2e`） |
-| `test_pip_audit_gate.py` | 全部 6 条（`test_no_vulnerabilities_passes` … `test_main_exit_codes`） | L5 安全 | `test_security.py` | 否 |
+实际执行结果（2027-01-01）：迁移前 73 条收集 → 迁移后 172 条收集（其中 73 条为迁移内容，其余为新增）。
+逐文件处理方式如下，"断言是否改动"一栏全部为**否**。
 
-> 迁移纪律：只挪位置与改 import 方式，**函数体断言逐字不变**；迁移后必须用
-> `pytest --collect-only -q` 核对总数 ≥73，并用 `git diff` 抽查函数体。
+| 原文件 | 处理方式 | 迁入层 / 文件 | 条数 |
+| --- | --- | --- | --- |
+| `test_extract_sources.py` | `git mv` 改名 + 顶部加 `pytestmark` | L1 `test_unit.py` | 29（含参数化展开） |
+| `test_sources_extraction.py` | `git mv` 改名 + 顶部加 `pytestmark`（本身是表驱动数据用例，天然属数据层） | L4 `test_data.py` | 3 |
+| `test_research_stream.py` | 拆分为三处：2 条纯函数 → 单元；8 条契约断言 → 契约；16 条装配/来源语义 → 组件；原文件删除 | L1/L2/L3 | 26 |
+| `test_integration_smoke.py` | `git mv` 改名（marker 原本已是 `integration`） | L6 `test_integration.py` | 2 |
+| `test_container_compose.py` | `git mv` 改名 + marker `integration`→`e2e` | L7 `test_e2e.py` | 9 |
+| `test_pip_audit_gate.py` | `git mv` 改名 + 顶部加 `pytestmark` | L5 `test_security.py` | 6 |
+
+> 拆分 `test_research_stream.py` 的共享替身（`_Chunk`/`_Msg`/`_Model`/`_Agent`/`_MCP`/`_post`/`_post_case`/`_split_meta`）
+> 抽到 `tests/_fakes.py`，两个新文件 `from _fakes import ...`，**函数体与断言逐字未改**。
+> 核对方式：迁移阶段先只做搬运，`pytest -q` 复跑到与迁移前完全一致的 `62 passed, 11 deselected`、
+> `--collect-only` 73 条，确认零丢失后才开始新增用例。
 
 ---
 
@@ -216,6 +220,34 @@
 | --- | --- | --- | --- |
 | 2027-01-01 | `.venv/bin/python -m pytest -q`（改造前基线） | 通过 | `62 passed, 11 deselected`，`client_server.py 100%` |
 | 2027-01-01 | `.venv/bin/python -m pytest --collect-only -q`（基线） | 通过 | `73` 条收集 |
+| 2027-01-01 | 迁移阶段复跑 `pytest -q`（仅搬运、未加新用例） | 通过 | `62 passed, 11 deselected`，与基线完全一致 |
+| 2027-01-01 | 迁移阶段 `--collect-only -q` | 通过 | `73` 条，零丢失 |
+| 2027-01-01 | `pytest -q -m unit --no-cov` | 通过 | 46 passed |
+| 2027-01-01 | `pytest -q -m component --no-cov` | 通过 | 39 passed |
+| 2027-01-01 | `pytest -q -m contract --no-cov` | 通过 | 16 passed |
+| 2027-01-01 | `pytest -q -m data --no-cov` | 通过 | 37 passed |
+| 2027-01-01 | `pytest -q -m security --no-cov` | 通过 | 17 passed |
+| 2027-01-01 | `pytest -q -m performance --no-cov -s` | 通过 | 6 passed；实测 `extract_sources(500 url / 20889 bytes)=3.8ms`、线性比 `3.2x`、首字节 `2.5ms`、1000 分块 `missing=0`、`_content_to_text(1 万块)=0.9ms`、空工具输出请求 `2.6ms` |
+| 2027-01-01 | `pytest -q`（最终默认集合） | 通过 | `155 passed, 17 deselected in 29.15s`；`TOTAL 96%`；`Required coverage 80% reached` |
+| 2027-01-01 | `pytest --collect-only -q` | 通过 | `155/172 tests collected`（基线 172：单元 46 + 组件 39 + 契约 16 + 数据 37 + 安全 17 + 集成 2 + E2E 9 + 性能 6） |
+| 2027-01-01 | `coverage json` + `coverage_gate.py` | 通过 | `client_server 100%/100%`、`research_server 100%/100%`，exit 0 |
+| 2027-01-01 | `compileall -q src` / `ruff check .` / `mypy` | 通过 | 无输出 / All checks passed / Success |
+| — | `pytest -q -m integration --no-cov` | **未验证** | 需真实 MCP+API 与有效凭据，本轮未启动服务 |
+| — | `pytest -q -m e2e --no-cov` | **未验证** | 需重建 3 个镜像 |
+
+### 6.1 覆盖率实测（`pytest -q` 的 term-missing 输出）
+
+| 模块 | 语句 | 未覆盖 | 分支 | 分支未覆盖 | 覆盖率 |
+| --- | --- | --- | --- | --- | --- |
+| `src/client_server.py` | 91 | 0 | 20 | 0 | 100% |
+| `src/research_server.py` | 111 | 0 | 10 | 0 | 100% |
+| `src/read_link.py` | 35 | 0 | 10 | 0 | 100% |
+| `src/search_api.py` | 21 | 0 | 0 | 0 | 100% |
+| `src/translate_api.py` | 10 | 0 | 0 | 0 | 100% |
+| `src/streamlit_app.py` | 131 | 17 | 36 | 2 | 89% |
+| **TOTAL** | **399** | **17** | **76** | **2** | **96%** |
+
+> `src/graph.py`（死代码）与 `src/use_browser.py`（演示脚本）按 `.coveragerc` 豁免，不计入 TOTAL。
 
 ---
 
@@ -223,12 +255,17 @@
 
 | 项 | 未验证原因 | 解除条件 | 风险影响 |
 | --- | --- | --- | --- |
-| L7 E2E（容器） | src 迁移后未重建镜像（20~25 分钟 + 磁盘压力） | `docker compose build` 后 `-m e2e` | 迁移后的容器布局只能靠静态断言保护 |
-| L6 集成 I-03/I-04 | 需人工启动三服务并具备有效凭据 | 提供 `.env` 且服务重启到最新代码 | 真实链路回归依赖人工 |
-| L8 性能 P-01~P-05 | 计时断言在本机跑通，但未在 CI runner 上标定 | CI 实跑一次 | 阈值可能在慢 runner 上误报（已用宽裕上限缓解） |
+| L7 E2E（容器，9 条） | src 迁移后未重建镜像（20~25 分钟 + 磁盘压力）；本轮容器已 `docker compose down` | `docker compose build` 后 `-m e2e` | 迁移后的容器布局只能靠静态断言保护 |
+| L6 集成（2 条） | 需真实 MCP(8000)+API 与有效凭据，本轮未启动服务 | 提供 `.env` 且服务重启到最新代码 | 真实链路回归依赖人工 |
+| L8 性能 CI 标定 | 计时断言在本机跑通（首字节 2.5ms / 上限 200ms），未在 CI runner 上标定 | CI 实跑一次 | 阈值余量约 80 倍，误报风险低 |
 
-## 8. 已知不通过项
+## 8. 已知不通过项 / 本轮新发现的缺陷
 
-| ID | 状态 | 原因 | 是否本次引入 |
-| --- | --- | --- | --- |
-| Q-2 `read_link` 无协议白名单 | 未修复（仅锁定现状） | 属安全缺陷，需独立立项 | 否（存量） |
+| ID | 状态 | 现象 | 证据 | 是否本次引入 |
+| --- | --- | --- | --- | --- |
+| Q-2 `read_link` 无协议白名单 | 未修复（仅锁定现状） | `file://` 被直接 `urlopen`，可读本机文件；内网地址同理 | `tests/test_security.py::test_read_link_should_open_file_scheme` | 否（存量） |
+| Q-3 `read_link` 丢正文 | 未修复（仅锁定现状） | `<meta>` 是 void 元素，进入忽略态后无同名 endtag 清除，导致 meta 之后正文全部丢失（真实网页几乎都带 meta） | `tests/test_data.py::test_read_link_drops_all_text_after_void_meta_tag` | 否（存量） |
+| Q-4 错误信息未脱敏 | 未修复（仅锁定现状） | 异常分支 `str(e)` 原样回传，上游报错含敏感片段时会透到 UI | `tests/test_security.py::test_error_branch_forwards_upstream_message_verbatim` | 否（存量） |
+
+> 三条缺陷均**只记录不修改**（用户明确选择"不重构，测试侧规避"）。
+> 修复时的做法：先改对应用例为"期望正确行为"（红），再改 `src/read_link.py` / `src/client_server.py` 使其转绿。

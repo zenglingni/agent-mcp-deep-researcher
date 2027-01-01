@@ -21,9 +21,9 @@
 | 目录约定 | 业务源码统一在 `src/`（扁平模块，非包）；测试在 `tests/`；vendored `browser_use/` 留在仓库根 | 变更 `20270101-src-layout` |
 | 配置 | 全部走环境变量，且多为 `os.environ['X']` 直接取值（缺失即抛 KeyError） | [.env.example](.env.example) |
 | 数据库 | 业务代码**无**任何数据库/ORM/缓存依赖 | 全仓 grep sqlite/mysql/postgres/redis/sqlalchemy 无命中 |
-| 测试 | 已有 73 条用例（62 条离线 + 11 条非默认）：`test_extract_sources.py`、`test_research_stream.py`、`test_sources_extraction.py`、`test_integration_smoke.py`、`test_container_compose.py`、`test_pip_audit_gate.py`；`.venv/bin/python -m pytest -q` 实测 62 passed / 11 deselected，`src/client_server.py` 行/分支覆盖率 100% | 实测（2027-01-01） |
-| 测试配置 | 仓库根 `pytest.ini`（`testpaths`、`pythonpath = . src`、`addopts` 含覆盖率门禁、`integration` marker）与 `.coveragerc`（分支统计与豁免） | 文件存在 |
-| 未测模块 | `src/research_server.py`、`src/streamlit_app.py`、`src/search_api.py`、`src/translate_api.py`、`src/read_link.py` 仍为零测试；`src/graph.py` 为死代码已豁免 | 实测 |
+| 测试 | **8 层分层测试**共 172 条（155 条默认离线 + 17 条非默认），一类型一文件：`test_unit.py` / `test_component.py` / `test_contract.py` / `test_data.py` / `test_security.py` / `test_integration.py` / `test_e2e.py` / `test_performance.py`；`.venv/bin/python -m pytest -q` 实测 155 passed / 17 deselected，整体行覆盖 96% | 实测（2027-01-01） |
+| 测试配置 | 仓库根 `pytest.ini`（`testpaths`、`pythonpath = . src`、8 个 marker、`--cov=src --cov-fail-under=80`）、`.coveragerc`（分支统计与 3 项豁免）、`.github/scripts/coverage_gate.py`（核心模块行/分支阈值） | 文件存在 |
+| 覆盖率 | 整体行 ≥80%（实测 96%）；核心 `src/client_server.py` 100/100、`src/research_server.py` 100/100（阈值 95/90、90/85）；`src/graph.py`（死代码）与 `src/use_browser.py`（演示脚本）豁免 | `coverage_gate.py` 实测 |
 | Python 环境 | **必须用 `.venv/bin/python`**；系统 `python3` 无项目依赖，导入 `client_server` 等会失败；本机裸 `python`（miniforge）的 fastapi/starlette 版本不兼容，`run_*.sh` 本地执行需前置 `.venv/bin` 到 PATH | 实测（2027-01-01） |
 | 第三方内嵌代码 | `browser_use/` 为 vendored 的 browser-use 副本，已被 git 纳管（42 文件），**无 LICENSE / version 声明** | `git ls-files browser_use` |
 | 容器编排 | [docker-compose.yml](docker-compose.yml) 引用 `browser_server.py`、`report_server.py`，**仓库中不存在** | 构建必失败（推测：COPY 阶段报错） |
@@ -133,8 +133,22 @@ docs/maintenance/
 
 **测试落位（硬性）**
 
-- 用例统一放 `tests/`，文件名 `test_<被测对象>.py`，由根目录 `pytest.ini` 的 `testpaths = tests` 收集。
-- 不得把测试文件散落在仓库根目录或被 `testpaths` 覆盖不到的路径；新增目录需在提交信息中说明理由。
+- 用例统一放 `tests/`，**按测试层次一类型一文件**，文件顶部用模块级 `pytestmark` 声明本层 marker：
+
+  | 层 | 文件 | marker | 默认执行 |
+  | --- | --- | --- | --- |
+  | L1 单元 | `tests/test_unit.py` | `unit` | 是 |
+  | L2 组件 | `tests/test_component.py` | `component` | 是 |
+  | L3 契约 | `tests/test_contract.py` | `contract` | 是 |
+  | L4 数据 | `tests/test_data.py` | `data` | 是 |
+  | L5 安全 | `tests/test_security.py` | `security` | 是 |
+  | L6 集成 | `tests/test_integration.py` | `integration` | 否 |
+  | L7 端到端 | `tests/test_e2e.py` | `e2e` | 否 |
+  | L8 性能 | `tests/test_performance.py` | `performance` | 否 |
+
+- 公共替身与请求助手放 `tests/_fakes.py`（不以 `test_` 开头，不被收集）；环境变量与遥测开关只在 `tests/conftest.py` 设置一处。
+- 归属判定：只测一个函数 → 单元；测服务内部装配 → 组件；测对外形态（schema/分帧/工具名）→ 契约；测脏数据与边界数据 → 数据；测不该泄露/不该被绕过 → 安全；必须真实进程 → 集成；必须多容器编排 → E2E；断言耗时 → 性能。
+- 不得把测试文件散落在仓库根目录或被 `testpaths` 覆盖不到的路径；新增层需在本节与 `pytest.ini` 同步登记。
 - 每个缺陷修复必须附「红 → 绿」证据：先提交/记录失败输出，再提供转绿后的输出，两者都要进 `test-plan.md`。
 
 **默认纯离线（硬性）**
@@ -149,47 +163,60 @@ docs/maintenance/
 # 语法/导入级冒烟（8 个业务脚本，均已迁入 src/）
 .venv/bin/python -m compileall -q src
 
-# 单元测试（默认已带覆盖率门禁，实测 62 passed / 73 collected、覆盖率 100%）
+# 默认集合 = 单元+组件+契约+数据+安全（含覆盖率门禁）
+# 实测 155 passed / 17 deselected、整体行覆盖 96%
 .venv/bin/python -m pytest -q
 
-# 仅看收集情况（确认用例是否被真正收集，避免"空跑即通过"）
+# 单层执行（--no-cov 必须：单层覆盖不足会触发 fail-under 误判）
+.venv/bin/python -m pytest -q -m unit --no-cov
+.venv/bin/python -m pytest -q -m component --no-cov
+
+# 仅看收集情况（确认用例是否被真正收集，避免"空跑即通过"；基线 172）
 .venv/bin/python -m pytest --collect-only -q
+
+# 覆盖率分层门禁（核心模块行/分支阈值）
+.venv/bin/python -m coverage json -o artifacts/coverage.json
+.venv/bin/python .github/scripts/coverage_gate.py artifacts/coverage.json
 ```
 
 > `pytest --collect-only` 输出 "no tests collected" 时**不得视为通过**，那说明用例没被收集到。
 
-**集成用例（真实链路，默认不执行）**
+**非默认层（真实链路 / 容器 / 计时，默认不执行）**
 
 ```bash
 # --no-cov 是必须的，否则 0 覆盖率会触发 fail-under 直接失败
-.venv/bin/python -m pytest -q -m integration --no-cov
+.venv/bin/python -m pytest -q -m integration --no-cov   # 需真实 MCP(8000)+API+凭据
+.venv/bin/python -m pytest -q -m e2e --no-cov           # 需先 docker compose build
+.venv/bin/python -m pytest -q -m performance --no-cov -s # 打印实测耗时
 ```
 
-- 现状：`tests/test_integration_smoke.py` **2 条**，覆盖 INT-02（MCP 工具集不变）与 INT-04（真实出报告）最小面；默认被 `-m "not integration"` 排除，不影响离线门禁与覆盖率。2026-12-31 实测 `2 passed in 30.60s`。
-- 判定口径：前置条件（API/MCP 可达、凭据有效）不满足时**直接 fail，禁止用 skip**——skip 会让退出码变绿，重演"门禁看起来存在、实际是空"。**exit=5（no tests collected）同样判为失败**。
-- 仍未实现：INT-01/03/05~09（三服务探活、Tavily 单点、sources 质量、性能、降级、402/401、并发），缺口登记在 [test-plan.md](docs/maintenance/changes/20261231-fix-sources/test-plan.md) §10.7。
+- 现状：`tests/test_integration.py` **2 条**（INT-02 MCP 工具集不变、INT-04 真实出报告），`tests/test_e2e.py` **9 条**（容器编排），`tests/test_performance.py` **6 条**（SLA 计时）。2026-12-31 集成实测 `2 passed in 30.60s`。
+- 判定口径：前置条件（API/MCP 可达、凭据有效、镜像已构建）不满足时**直接 fail，禁止用 skip**——skip 会让退出码变绿，重演"门禁看起来存在、实际是空"。**exit=5（no tests collected）同样判为失败**。
+- 仍未实现：INT-01/03/05~09（三服务探活、Tavily 单点、sources 质量、降级、402/401、并发），缺口登记在 [test-plan.md](docs/maintenance/changes/20261231-fix-sources/test-plan.md) §10.7。
 - **环境陷阱（已踩过）**：部署中的服务可能跑的是旧代码。2026-12-31 首次集成跑红，根因是 8089 上的进程启动于 18:43，早于 D7/D8/D9 修复提交（20:29）。**验证前必须确认服务重启时间晚于目标提交**，否则结果无效。
 
-**覆盖率门禁（硬性，配置在 `pytest.ini` + `.coveragerc`）**
+**覆盖率门禁（硬性，配置在 `pytest.ini` + `.coveragerc` + `.github/scripts/coverage_gate.py`）**
 
-| 对象 | 阈值 | 现状 |
+| 对象 | 阈值 | 现状（2027-01-01 实测） |
 | --- | --- | --- |
-| `src/client_server.py` 语句 | ≥ 95% | 100%（91/91） |
-| `src/client_server.py` 分支 | ≥ 90% | 100%（20/20） |
-| 新增函数 | 必须 100% 语句 + 100% 分支 | — |
-| 项目整体 | **暂不设阈值** | 5 个模块零测试，强设只会诱导假测试 |
+| 项目整体（`src` 计入的 6 模块，399 语句） | 行 ≥ 80% | 96% |
+| `src/client_server.py` | 语句 ≥95% / 分支 ≥90% | 100% / 100% |
+| `src/research_server.py` | 语句 ≥90% / 分支 ≥85% | 100% / 100% |
+| 新增函数 | 必须 100% 语句 + 100% 分支 | 人工评审 |
 
-门禁由 `pytest.ini` 的 `--cov-fail-under=95` 强制执行，覆盖率不足时 `pytest` 直接失败。
+门禁分两层执行：整体阈值由 `pytest.ini` 的 `--cov-fail-under=80` 强制；分模块阈值由
+`.github/scripts/coverage_gate.py` 读取 `coverage json` 后校验（pytest-cov 只支持全局单值）。
+**模块在报告中缺失（被 omit）同样判为失败**，防止"豁免式通过"。
 
-> **统计范围限制**：`--cov=client_server` 只覆盖这一个文件，**新增业务文件不会自动纳入门禁**，需在 `pytest.ini` 显式追加 `--cov=<模块>`。把范围扩到全仓会因 5 个零测试模块触发 fail-under 失败，属独立立项，不在修复缺陷时顺手改。
+> **统计范围**：`--cov=src` 覆盖 `src/` 全量，新增业务文件自动纳入，不再需要逐个追加 `--cov=<模块>`。
 > **覆盖率盲区**：coverage 7.18.0 不统计推导式与条件表达式的分支，因此"分支 100%"不等于这些判断都被执行过——`_content_to_text` 的 `str(block)`、块缺 `text` 键，以及消息过滤中 `hasattr(content)` 为 False / `content` 为空串这 4 条路径曾在此盲区下零覆盖，已用行为用例补齐。新增含推导式的函数时，必须补行为用例，不得以百分比替代。
 
 **豁免范围（已写入 `.coveragerc`，新增豁免必须在此登记理由）**
 
 1. `browser_use/**` —— vendored 第三方代码，无 version、无 License
 2. `src/graph.py` —— **历史死代码**：`src/client_server.py:34` 有 `research_graph = make_graph()`，全仓再无使用，端点走 `create_react_agent` 直连
-3. `if __name__ == "__main__":` 整块与 `raise NotImplementedError`
-4. 需在进程外验证的启动代码（如 `uvicorn.run`）
+3. `src/use_browser.py` —— browser-use 一次性演示脚本（`__main__` 内跑写死任务），不是服务、不被任何入口 import、无业务分支
+4. `if __name__ == "__main__":` 整块（进程启动入口，需在进程外验证）
 
 **反作弊条款（硬性）**
 
@@ -281,9 +308,12 @@ fix(api): 修复流式响应缺少 ENDOFTEXTSTREAM 分界导致来源解析丢�
 4. `src/graph.py` 整条 LangGraph 流程未被 `/research` 使用，且 `collect_data` 内为 `"Simulated data collection"` 占位数据。
 5. `/research` 流式协议以字符串 `ENDOFTEXTSTREAM` 分界，客户端用启发式 JSON 判断，脆弱。
 6. 各服务存在大量 `print` 输出完整 prompt 与结果，有信息泄露与性能风险。
-7. 覆盖率口径只含 `src/client_server.py`：`src/research_server.py`、`src/streamlit_app.py`、`src/search_api.py`、`src/translate_api.py`、`src/read_link.py` 仍为零测试、未纳入统计（分层测试体系见变更 `20270101-test-pyramid`）。`browser_use/` 为无版本标识的 vendored 副本。
-8. 端口规划分散（8000/8001/8080/8501 分别散落在代码、脚本、compose 中），无双处一致性校验。
-9. `/research` 的 sources 抽取已改为纯函数 `extract_sources()`，但端到端行为（真实检索下 sources 数量与质量）尚未在修复后回归验证。
+7. `/research` 异常分支把 `str(e)` 原样放进 `error` 字段回传（无脱敏层）：上游报错若含 Key 片段/内网地址会透到 UI。现状已由 `tests/test_security.py::test_error_branch_forwards_upstream_message_verbatim` 锁定，修复需独立立项。
+8. `src/read_link.py` 的 `HTMLTextExtractor` 把 `meta` 记为忽略标签，而清除条件只认同名 endtag，因此 `<meta charset=...>` 之后的正文**全部丢失**（真实网页几乎都带 meta）。现状已由 `tests/test_data.py::test_read_link_drops_all_text_after_void_meta_tag` 锁定。
+9. `src/read_link.py` 无协议白名单：`file://`、内网地址都会被直接 `urlopen`，构成 SSRF/本地文件读取面（工具入参由 LLM 生成）。现状已由 `tests/test_security.py::test_read_link_should_open_file_scheme` 锁定。
+10. 端口规划分散（8000/8080/8501 分别散落在代码、脚本、compose 中），无双处一致性校验。
+11. `/research` 的 sources 抽取已改为纯函数 `extract_sources()`，但端到端行为（真实检索下 sources 数量与质量）尚未在修复后回归验证。
+12. `src/research_server.py` 的 `first_lines` 依赖 tiktoken，**首次使用需联网下载 BPE 文件**；离线环境会失败（单测已用替身 encoder 规避）。
 ---
 
 ## 9. 待确认清单（阻塞项，需人工补充）
