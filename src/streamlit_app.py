@@ -333,17 +333,19 @@ UI_TEXT = {
     "footer": "报告由语言模型生成，引用前请核实来源。",
     "unknown_source": "未知来源",
     # 错误与异常（error_* 用于 st.error，body_* 写入报告正文）
-    "error_connect": "无法连接研究服务：{error}",
-    "error_unexpected": "发生未预期的错误：{error}",
-    "error_server": "服务端返回错误：{error}",
+    # 变更 20270101-ui-error-dedup：一律使用固定中文文案。
+    # 异常原文、上游 error 字段、服务地址与端口都不上屏——它们可能含内网信息与堆栈；
+    # 排障信息只进 logger（仅记异常类型）与会话键 last_server_error（不展示）。
+    "error_unexpected": "发生未预期的错误，请重试。",
+    "error_server": "研究服务返回错误，请稍后重试。",
+    "error_stream": "读取报告时连接中断，请重试。",
+    "error_process": "处理报告时出错，请重试。",
     "error_empty": "服务端返回了空响应。",
-    "error_stream": "读取流式响应失败：{error}",
-    "error_process": "处理流式响应失败：{error}",
     "error_unreachable": "无法连接研究服务，请确认服务已启动。",
-    "body_error": "错误：{error}",
+    "body_error": "错误：报告生成失败，请重试。",
     "body_empty": "错误：空响应",
-    "body_stream": "错误：无法读取报告流。{error}",
-    "body_unreachable": "错误：无法连接研究服务",
+    "body_stream": "错误：无法读取报告流。",
+    "body_unreachable": "错误：报告生成失败，请检查服务状态后重试。",
     # ── 登录（变更 20270101-ui-zh-cn-auth，方案 A：凭证只存会话，刷新即退出）────
     "auth_login": "登录",
     "auth_logout": "退出登录",
@@ -383,7 +385,12 @@ def _format_source(source: dict) -> str:
 
 
 def query_research_api(topic, depth="medium", format="markdown"):
-    """Query the research API with the given parameters and stream the response"""
+    """请求研究接口并返回 `(响应, 错误文案键)`；失败时响应为 None、文案键非空。
+
+    返回文案键而不是直接 `st.error`，是为了让调用方只显示**一条**错误提示
+    （20270101-ui-error-dedup：原实现这里报一次、调用方再报一次，页面上出现两条）。
+    异常原文一律不上屏：它可能含服务地址、端口与堆栈。
+    """
     try:
         response = requests.post(
             f"{API_URL}/research",
@@ -399,15 +406,14 @@ def query_research_api(topic, depth="medium", format="markdown"):
         response.raise_for_status() # Raise an exception for bad status codes
         # For streaming, we will process the response line by line or chunk by chunk
         # The actual processing will happen where this function is called.
-        return response
+        return response, None
     except requests.exceptions.RequestException as e:
-        st.error(UI_TEXT["error_connect"].format(error=e))
-        return None
+        # 只记异常类型：异常文本可能含接口地址等信息
+        logger.warning("查询研究接口失败：%s", type(e).__name__)
+        return None, "error_unreachable"
     except Exception as e:
-        st.error(UI_TEXT["error_unexpected"].format(error=e))
-        # 只记异常类型：异常文本可能含接口地址等信息，默认级别不落盘
-        logger.warning("查询研究接口时发生异常：%s", type(e).__name__)
-        return None
+        logger.warning("查询研究接口时发生未预期异常：%s", type(e).__name__)
+        return None, "error_unexpected"
 
 
 def save_report(report, filename):
@@ -623,7 +629,7 @@ def main():
             current_report_sources = []
             
             with st.spinner(UI_TEXT["spinner"]):
-                response_stream = query_research_api(topic, research_depth, output_format)
+                response_stream, error_key = query_research_api(topic, research_depth, output_format)
 
                 if response_stream:
                     try:
@@ -643,9 +649,11 @@ def main():
                                     # 服务端异常分支会返回带 error 字段的 JSON，需把真实错误透出，
                                     # 否则会被当作 sources 处理后只剩一句 "Empty response"
                                     if isinstance(sources_data, dict) and sources_data.get("error"):
-                                        server_error = str(sources_data["error"])
-                                        st.error(UI_TEXT["error_server"].format(error=server_error))
-                                        current_report_content = UI_TEXT["body_error"].format(error=server_error)
+                                        # 上游原文只留会话供排障，不进页面（20270101-ui-error-dedup）
+                                        st.session_state.last_server_error = str(sources_data["error"])
+                                        logger.warning("研究服务返回 error 字段，已记录到会话，不展示")
+                                        st.error(UI_TEXT["error_server"])
+                                        current_report_content = UI_TEXT["body_error"]
                                         break
                                     if isinstance(sources_data, dict) and 'sources' in sources_data:
                                         current_report_sources = sources_data.get("sources", [])
@@ -672,12 +680,14 @@ def main():
                             report_placeholder.markdown(current_report_content)
 
                     except requests.exceptions.RequestException as e:
-                        st.error(UI_TEXT["error_stream"].format(error=e))
-                        current_report_content = UI_TEXT["body_stream"].format(error=e)
+                        logger.warning("读取流式响应失败：%s", type(e).__name__)
+                        st.error(UI_TEXT["error_stream"])
+                        current_report_content = UI_TEXT["body_stream"]
                         report_placeholder.markdown(current_report_content)
                     except Exception as e:
-                        st.error(UI_TEXT["error_process"].format(error=e))
-                        current_report_content = UI_TEXT["body_error"].format(error=e)
+                        logger.warning("处理流式响应失败：%s", type(e).__name__)
+                        st.error(UI_TEXT["error_process"])
+                        current_report_content = UI_TEXT["body_error"]
                         report_placeholder.markdown(current_report_content)
 
                     # Update the current report in session state
@@ -688,7 +698,8 @@ def main():
                     st.session_state.reports[st.session_state.current_report_id] = current_report
                     st.rerun() # Rerun to update the display properly after spinner
                 else:
-                    st.error(UI_TEXT["error_unreachable"])
+                    # 只在这里展示唯一一条错误提示（20270101-ui-error-dedup）
+                    st.error(UI_TEXT[error_key])
                     current_report["content"] = UI_TEXT["body_unreachable"]
                     report_placeholder.markdown(current_report["content"])
 
