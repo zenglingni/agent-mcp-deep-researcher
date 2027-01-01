@@ -16,7 +16,7 @@
 | CI-T10 | 集成任务手动触发 | 集成 | secrets/vars 配置（Q7） | `workflow_dispatch` | 2 passed 或明确失败原因 | **未验证** |
 | CI-T11 | compose 静态校验 | 配置 | Docker CLI（不需 daemon） | `docker compose config -q` | exit 0，服务数为 3 | ✅ 已执行（`compose config OK`） |
 | CI-T12 | 镜像内无 `.env` | 安全 | 仓库 | `grep -rn "COPY .env" docker/` | 仅注释命中，无实际指令 | ✅ 已执行 |
-| CI-T13 | 实际构建与启动 | 集成 | Docker daemon | `docker compose build` / `up -d` | 三镜像构建成功、容器健康 | ✅ **已执行，通过（3/3）**：构建 exit 0；三容器 `Up`；`client-server` `/openapi.json` **200**、`streamlit` **200**、镜像内无 `.env`、容器内 `import posthog` **ok**、`research-server` 监听 `0.0.0.0:8000`、容器间 **connect OK**、宿主 `18000/sse` **200**（2026-12-31 复测） |
+| CI-T13 | 实际构建与启动 | 集成 | Docker daemon | `docker compose build` / `up -d` | 三镜像构建成功、容器健康 | ✅ **已执行，通过（3/3）**：构建 exit 0；三容器 `Up`；`client-server` `/openapi.json` **200**、`streamlit` **200**、镜像内无 `.env`、容器内 `import posthog` **ok**、`research-server` 监听 `0.0.0.0:8000`、容器间 **connect OK**、宿主 `18000/sse` **200**（2026-12-31 复测）。**已自动化为 `tests/test_container_compose.py`（9 条，`-m integration`，实测 9 passed in 18.54s）** |
 | CI-T14 | 默认门禁无回归（改 Docker 后复跑） | 单元 | `.venv` | `pytest -q` | 56 passed, 2 deselected | ✅ 已执行 |
 
 ## 2. 无法自动化、必须手工的验证
