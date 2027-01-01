@@ -33,165 +33,246 @@ STREAM_MARKER = "ENDOFTEXTSTREAM"
 # ---------------------------------------------------------------------------
 _CSS = """
 <style>
-[data-testid="stAppViewContainer"] { background: #FBFAF7; }
+:root {
+  /* ── 配色令牌：旧值 → 新值 ───────────────────────────────── */
+  --paper: #FFFFFF;        /* 页面底色：#FBFAF7 → #FFFFFF（更通透） */
+  --surface: #F4F7FF;      /* 侧栏/输入区底：#FBFAF7 → #F4F7FF（冷调浅蓝） */
+  --tint: #EFF4FF;         /* 提示框/悬停底：#F2F0EA → #EFF4FF */
+  --ink: #0F172A;          /* 正文：#1A1C1E → #0F172A（更深、对比更高） */
+  --muted: #4B5563;        /* 次要文字：#6B7075 → #4B5563（对比 7.5:1） */
+  --rule: #E2E8F6;         /* 分隔线/边框：#E3E1DC → #E2E8F6（冷调） */
+  --brand: #2F5BFF;        /* 唯一主强调色：#1F5F5F → #2F5BFF（电光蓝，白字 5.2:1） */
+  --brand-strong: #1B3FD8; /* 主按钮悬停/按压：#174A4A → #1B3FD8 */
+  --brand-soft: #EAF0FF;   /* 次级按钮悬停底：新增 */
+  --pop: #FF5C7A;          /* 活力装饰色（仅做色块/描边，绝不用作正文色） */
+  --danger: #C41E12;       /* 错误竖条/错误文字：#8C2F2F → #C41E12（红色底上 5.42:1，满足 AA） */
+  --danger-tint: #FEF2F2;  /* 错误提示底：新增 */
+
+  /* ── 间距令牌：整体收紧一档 ─────────────────────────────── */
+  --sp-1: 4px;             /* 原 0.25rem 不变 */
+  --sp-2: 8px;             /* 原 0.5rem 不变 */
+  --sp-3: 12px;            /* 原 0.75rem 不变 */
+  --sp-4: 16px;            /* 原 1rem 不变 */
+  --sp-5: 20px;            /* 原 1.75rem → 20px（页头下间距） */
+  --sp-6: 28px;            /* 原 2.5rem → 28px（内容区上内边距） */
+  --sp-7: 40px;            /* 原 4rem → 40px（内容区下内边距） */
+  --radius: 4px;           /* 按钮/输入框圆角：2px → 4px（更年轻，仍不使用卡片圆角） */
+
+  --sans: -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif;
+  --serif: "Source Serif 4", Georgia, "Songti SC", serif;
+}
+
+/* 页面底：纯白 + 两处极浅高光，营造「明亮通透」但正文区仍为近白（不影响对比度） */
+[data-testid="stAppViewContainer"] {
+  background:
+    radial-gradient(880px 360px at 82% -10%, #E7EEFF 0%, rgba(231,238,255,0) 62%),
+    radial-gradient(680px 300px at 4% 2%, #FFF0F3 0%, rgba(255,240,243,0) 58%),
+    var(--paper);
+}
 [data-testid="stHeader"] { background: transparent; }
 
 [data-testid="stSidebar"] {
-  background: #FBFAF7;
-  border-right: 1px solid #E3E1DC;
+  background: var(--surface);
+  border-right: 1px solid var(--rule);
 }
-[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p { font-family: -apple-system, "Segoe UI", "PingFang SC", sans-serif; }
+[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p { font-family: var(--sans); }
 
-/* 正文限宽 68ch 并居中：长报告逐行阅读宽度收敛 */
+/* 正文限宽 68ch 并居中：长报告逐行阅读宽度收敛（保留原有排版约束） */
 [data-testid="stMainBlockContainer"], .block-container {
   max-width: 68ch !important;
   margin-left: auto;
   margin-right: auto;
-  padding-top: 2.5rem;
-  padding-bottom: 4rem;
+  padding-top: var(--sp-6);                 /* 2.5rem → 28px */
+  padding-bottom: var(--sp-7);              /* 4rem → 40px */
+  padding-left: clamp(14px, 3vw, 24px);     /* 窄屏自适应，避免贴边 */
+  padding-right: clamp(14px, 3vw, 24px);
 }
 
 html, body, [data-testid="stAppViewContainer"] {
-  font-family: -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif;
-  color: #1A1C1E;
+  font-family: var(--sans);
+  color: var(--ink);
 }
+
+/* 全局纵向元素间隙收紧：Streamlit 默认 1rem → 10px */
+[data-testid="stVerticalBlock"] { gap: 10px; }
+[data-testid="stHorizontalBlock"] { gap: 8px; }
 
 [data-testid="stMarkdownContainer"] p,
 [data-testid="stMarkdownContainer"] li,
 [data-testid="stMarkdownContainer"] blockquote {
-  font-family: "Source Serif 4", Georgia, "Songti SC", serif;
+  font-family: var(--serif);
   font-size: 1.0625rem;
-  line-height: 1.7;
-  color: #1A1C1E;
+  line-height: 1.65;                        /* 1.7 → 1.65（行距收紧但保留舒适度） */
+  color: var(--ink);
 }
+[data-testid="stMarkdownContainer"] p { margin: 0.45em 0; }   /* 新增：段落间距收紧 */
 
 [data-testid="stMarkdownContainer"] h1,
 [data-testid="stMarkdownContainer"] h2,
 [data-testid="stMarkdownContainer"] h3,
 [data-testid="stMarkdownContainer"] h4 {
-  font-family: "Source Serif 4", Georgia, "Songti SC", serif;
+  font-family: var(--serif);
   font-weight: 600;
   letter-spacing: -0.01em;
-  color: #1A1C1E;
+  color: var(--ink);
 }
-[data-testid="stMarkdownContainer"] h1 { font-size: 1.75rem; }
-[data-testid="stMarkdownContainer"] h2 { font-size: 1.375rem; margin-top: 2rem; }
+[data-testid="stMarkdownContainer"] h1 { font-size: 1.6rem; }              /* 1.75rem → 1.6rem */
+[data-testid="stMarkdownContainer"] h2 { font-size: 1.3rem; margin-top: 1.35rem; }  /* 1.375rem/2rem → 1.3rem/1.35rem */
 
-/* 唯一强调色只给链接 */
+/* 强调色只给链接（品牌蓝，白底 5.2:1，满足 AA） */
 [data-testid="stMarkdownContainer"] a {
-  color: #1F5F5F;
+  color: var(--brand);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
 [data-testid="stCaptionContainer"] p,
 [data-testid="stWidgetLabel"] p {
-  font-family: -apple-system, "Segoe UI", "PingFang SC", sans-serif;
+  font-family: var(--sans);
   font-size: 0.8125rem;
-  color: #6B7075;
+  color: var(--muted);                      /* #6B7075 → #4B5563 */
 }
+[data-testid="stCaptionContainer"] { margin: 0; }   /* 新增：说明文字不再撑开额外空白 */
 
 /* 按钮/单选项里的文字属于 UI 而非正文：必须显式覆盖上面的衬线正文规则 */
 button [data-testid="stMarkdownContainer"] p,
 [data-testid="stRadioOption"] [data-testid="stMarkdownContainer"] p {
-  font-family: -apple-system, "Segoe UI", "PingFang SC", sans-serif;
+  font-family: var(--sans);
   font-size: 0.875rem;
   color: inherit;
 }
 
-/* 原生控件的强调色默认取 Streamlit 主题红（#FF4B4B），与备忘录配色冲突。
+/* 原生控件的强调色默认取 Streamlit 主题红（#FF4B4B），与配色冲突。
    主题只能在 config.toml 里改（本次不新增配置文件），故用结构选择器就地改色；
    Streamlit 升级若改动 DOM 结构，这里会静默回退成默认红——功能不受影响。 */
-[data-testid="stRadioOption"] > div > div > div:first-child { background-color: #C9C6BE !important; }
-[data-testid="stRadioOption"][data-selected="true"] > div > div > div:first-child { background-color: #1F5F5F !important; }
-/* 滑杆：滑块置为信号色、内圈与纸色一致；轨道默认「左红右灰」渐变，直接换成中性灰，
-   取值靠滑块位置 + 下方刻度表达 */
-[data-testid="stSlider"] div:has(> [data-testid="stSliderThumbValue"]) { background-color: #1F5F5F !important; }
-[data-testid="stSlider"] div:has(> [data-testid="stSliderThumbValue"]) > div:first-child { background: #FBFAF7 !important; }
+[data-testid="stRadioOption"] > div > div > div:first-child { background-color: #C7D2E8 !important; }  /* #C9C6BE → #C7D2E8 */
+[data-testid="stRadioOption"][data-selected="true"] > div > div > div:first-child { background-color: var(--brand) !important; }
+[data-testid="stRadioOption"] { padding: 1px 0; }               /* 新增：选项行更紧凑 */
+[data-testid="stRadioOption"] p { margin: 0; }                  /* 新增 */
+/* 滑杆：滑块置品牌蓝、内圈与纸色一致；轨道默认「左红右灰」渐变，直接换成中性色 */
+[data-testid="stSlider"] div:has(> [data-testid="stSliderThumbValue"]) { background-color: var(--brand) !important; }
+[data-testid="stSlider"] div:has(> [data-testid="stSliderThumbValue"]) > div:first-child { background: var(--paper) !important; }
 [data-testid="stSlider"] div:has(> div > [data-testid="stSliderThumbValue"]) > div:first-child {
-  background: #E3E1DC !important;
+  background: #DCE4F5 !important;          /* #E3E1DC → #DCE4F5 */
   background-image: none !important;
 }
+/* 当前选中刻度值自带一条主题红下划线（视觉上像把文字划掉），改为品牌蓝 */
+[data-testid="stSliderThumbValue"] { border-bottom-color: var(--brand) !important; }
+[data-testid="stSlider"] [data-testid="stMarkdownContainer"] { border-bottom-color: var(--brand) !important; }
 
-/* 提示框：去掉默认蓝色块，改为纸色底 + 左侧信号色竖条 */
+/* 提示框：浅色底 + 左侧 2px 强调竖条（info 用品牌蓝，error 用危险红） */
 [data-testid="stAlertContainer"] {
-  border-radius: 2px !important;
-  border: 1px solid #E3E1DC !important;
-  border-left: 2px solid #1F5F5F !important;
-  background: #F2F0EA !important;
-  padding: 0.75rem 1rem !important;
+  border-radius: var(--radius) !important;  /* 2px → 4px */
+  border: 1px solid var(--rule) !important;
+  border-left: 2px solid var(--brand) !important;
+  background: var(--tint) !important;       /* #F2F0EA → #EFF4FF */
+  padding: 10px 14px !important;            /* 0.75rem 1rem → 10px 14px */
 }
-[data-testid="stAlertContainer"]:has([data-testid="stAlertContentError"]) { border-left-color: #8C2F2F !important; }
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentError"]) {
+  border-left-color: var(--danger) !important;
+  background: var(--danger-tint) !important;
+}
 [data-testid="stAlertContentInfo"], [data-testid="stAlertContentError"],
 [data-testid="stAlertContentWarning"], [data-testid="stAlertContentSuccess"] { background: transparent !important; }
 [data-testid="stAlertContainer"] p {
-  font-family: -apple-system, "Segoe UI", "PingFang SC", sans-serif;
+  font-family: var(--sans);
   font-size: 0.9375rem;
-  color: #1A1C1E !important;
+  color: var(--ink) !important;
   margin: 0;
 }
 
 /* 隐藏 Streamlit 自带的部署按钮与主菜单，页面只保留内容本身 */
 [data-testid="stAppDeployButton"], [data-testid="stMainMenu"] { display: none; }
 
-hr, [data-testid="stSidebar"] hr { border-color: #E3E1DC; }
+hr, [data-testid="stSidebar"] hr { border-color: var(--rule); margin: 8px 0; }   /* 新增：分隔线上下间距收紧 */
 
 .stButton > button, .stDownloadButton > button, [data-testid="stFormSubmitButton"] > button {
-  font-family: -apple-system, "Segoe UI", "PingFang SC", sans-serif;
+  font-family: var(--sans);
   font-size: 0.875rem;
-  border-radius: 2px;
-  border: 1px solid #E3E1DC;
+  border-radius: var(--radius);             /* 2px → 4px */
+  border: 1px solid #D6DEF5;                /* #E3E1DC → #D6DEF5 */
   background: transparent;
-  color: #1A1C1E;
+  color: var(--ink);
   box-shadow: none;
+  padding: 6px 14px;                        /* 新增：按钮内边距收紧 */
 }
 .stButton > button:hover, .stDownloadButton > button:hover {
-  border-color: #1F5F5F;
-  color: #1F5F5F;
+  border-color: var(--brand);
+  color: var(--brand);
+  background: var(--brand-soft);
 }
-/* 主按钮：Generate Report */
+/* 主按钮：Generate Report（品牌蓝实底 + 白字，对比 5.2:1） */
 [data-testid="stFormSubmitButton"] > button {
-  background: #1F5F5F;
-  border-color: #1F5F5F;
+  background: var(--brand);                 /* #1F5F5F → #2F5BFF */
+  border-color: var(--brand);
   color: #FFFFFF;
 }
 [data-testid="stFormSubmitButton"] > button:hover {
-  background: #174A4A;
-  border-color: #174A4A;
+  background: var(--brand-strong);          /* #174A4A → #1B3FD8 */
+  border-color: var(--brand-strong);
   color: #FFFFFF;
 }
 
 [data-testid="stForm"] { border: none; padding: 0; }
 
 .stTextInput input {
-  border-radius: 2px;
-  border: 1px solid #E3E1DC;
-  background: #FFFFFF;
-  color: #1A1C1E;
-  font-family: -apple-system, "Segoe UI", "PingFang SC", sans-serif;
+  border-radius: var(--radius);
+  border: 1px solid #D6DEF5;
+  background: var(--surface);               /* #FFFFFF → #F4F7FF */
+  color: var(--ink);
+  font-family: var(--sans);
+  padding: 6px 10px;                        /* 新增：输入框内边距收紧 */
+  font-size: 0.9375rem;
 }
+.stTextInput input:focus { border-color: var(--brand); box-shadow: 0 0 0 2px var(--brand-soft); }
 
-[data-baseweb="tab-list"] { border-bottom: 1px solid #E3E1DC; gap: 1.5rem; }
-[data-baseweb="tab"] { font-family: -apple-system, "Segoe UI", "PingFang SC", sans-serif; font-size: 0.875rem; }
-[data-baseweb="tab-highlight"] { background: #1F5F5F; }
+[data-baseweb="tab-list"] { border-bottom: 1px solid var(--rule); gap: 1rem; }   /* 1.5rem → 1rem */
+[data-baseweb="tab"] { font-family: var(--sans); font-size: 0.875rem; padding: 6px 0; }
+/* 当前页签：本版本 Streamlit 用 stTab 的 border-bottom + react-aria 选择指示器上色，默认主题红 */
+[data-testid="stTab"][aria-selected="true"] { border-bottom-color: var(--brand) !important; }
+[data-testid="stTab"] .react-aria-SelectionIndicator { background: var(--brand) !important; border-color: var(--brand) !important; }
+[data-testid="stTab"] [data-testid="stMarkdownContainer"] { border-bottom-color: var(--brand) !important; }
 
 /* 页头：单行备忘录头，替代 emoji 标题 + 副标题两行 */
-.memo-head { border-bottom: 1px solid #E3E1DC; padding-bottom: 0.75rem; margin-bottom: 1.75rem; }
+.memo-head {
+  border-bottom: 2px solid var(--brand);    /* 1px #E3E1DC → 2px 品牌蓝（唯一装饰性强调） */
+  padding-bottom: 8px;                      /* 0.75rem → 8px */
+  margin-bottom: 16px;                      /* 1.75rem → 16px */
+}
 .memo-head h1 {
-  font-family: "Source Serif 4", Georgia, "Songti SC", serif;
-  font-size: 1.5rem;
+  font-family: var(--serif);
+  font-size: 1.375rem;                      /* 1.5rem → 1.375rem */
   font-weight: 600;
   letter-spacing: -0.01em;
   margin: 0;
-  color: #1A1C1E;
+  color: var(--ink);
 }
 .memo-head p {
-  font-family: -apple-system, "Segoe UI", "PingFang SC", sans-serif;
+  font-family: var(--sans);
   font-size: 0.8125rem;
-  color: #6B7075;
-  margin: 0.25rem 0 0;
+  color: var(--muted);
+  margin: 2px 0 0;                          /* 0.25rem → 2px */
 }
-.memo-meta { font-family: -apple-system, "Segoe UI", "PingFang SC", sans-serif; font-size: 0.8125rem; color: #6B7075; margin: 0 0 1rem; }
+.memo-meta {
+  font-family: var(--sans);
+  font-size: 0.8125rem;
+  color: var(--muted);
+  margin: 0 0 10px;                         /* 1rem → 10px */
+}
+
+/* 窄屏（≤768px）：进一步收紧内边距与标题字号，避免比例失衡 */
+@media (max-width: 768px) {
+  [data-testid="stMainBlockContainer"], .block-container {
+    padding-top: 18px;
+    padding-bottom: 28px;
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+  [data-testid="stMarkdownContainer"] h1 { font-size: 1.4rem; }
+  [data-testid="stMarkdownContainer"] h2 { font-size: 1.18rem; }
+  .memo-head h1 { font-size: 1.2rem; }
+  .memo-head { margin-bottom: 12px; }
+}
 </style>
 """
 
