@@ -16,7 +16,8 @@ services:
       context: .
       dockerfile: docker/Dockerfile.research
     ports:
-      - "8000:8000"
+      # 宿主端口可用环境变量覆盖，便于本机端口被占用时复用（tests/test_container_compose.py 依赖）
+      - "${MCP_HOST_PORT:-8000}:8000"
     environment:
       # 容器内必须监听 0.0.0.0，否则 client-server 访问 research-server:8000 被拒绝
       - MCP_HOST=0.0.0.0
@@ -28,7 +29,7 @@ services:
       context: .
       dockerfile: docker/Dockerfile.client
     ports:
-      - "8080:8080"
+      - "${CLIENT_HOST_PORT:-8080}:8080"
     environment:
       # environment 优先级高于 env_file：容器内用服务名访问 MCP，
       # 宿主 .env 里的 localhost:8000 不会被带入容器
@@ -43,7 +44,7 @@ services:
       context: .
       dockerfile: docker/Dockerfile.streamlit
     ports:
-      - "8501:8501"
+      - "${UI_HOST_PORT:-8501}:8501"
     environment:
       - API_URL=http://client-server:8080
     env_file:
