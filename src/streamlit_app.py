@@ -154,6 +154,10 @@ button [data-testid="stMarkdownContainer"] p,
 [data-testid="stRadioOption"][data-selected="true"] > div > div > div:first-child { background-color: var(--brand) !important; }
 [data-testid="stRadioOption"] { padding: 1px 0; }               /* 新增：选项行更紧凑 */
 [data-testid="stRadioOption"] p { margin: 0; }                  /* 新增 */
+/* 深色主题兜底（2027-01-01 修复）：系统处于深色模式时 Streamlit 会把控件文字置为 #FAFAFA，
+   而本页底色被上面的规则强制成浅色，导致「输出格式」两个选项与报告列表项白底白字不可见。
+   这里对控件文字显式锁定墨色，不修改 Streamlit 主题配置。 */
+[data-testid="stRadioOption"] [data-testid="stMarkdownContainer"] p { color: var(--ink) !important; }
 /* 滑杆：滑块置品牌蓝、内圈与纸色一致；轨道默认「左红右灰」渐变，直接换成中性色 */
 [data-testid="stSlider"] div:has(> [data-testid="stSliderThumbValue"]) { background-color: var(--brand) !important; }
 [data-testid="stSlider"] div:has(> [data-testid="stSliderThumbValue"]) > div:first-child { background: var(--paper) !important; }
@@ -163,6 +167,10 @@ button [data-testid="stMarkdownContainer"] p,
 }
 /* 当前选中刻度值自带一条主题红下划线（视觉上像把文字划掉），改为品牌蓝 */
 [data-testid="stSliderThumbValue"] { border-bottom-color: var(--brand) !important; }
+/* 刻度文字与当前值同样会继承深色主题的白色：锁定颜色；当前值再上移 10px（-22.4px → -32px），
+   避免「中」压在滑杆轨道与滑块上（原位置贴着滑块顶边，视觉上与轨道粘连）。 */
+[data-testid="stSliderTickBar"] p { color: var(--muted) !important; }
+[data-testid="stSliderThumbValue"] { color: var(--ink) !important; top: -32px !important; }
 [data-testid="stSlider"] [data-testid="stMarkdownContainer"] { border-bottom-color: var(--brand) !important; }
 
 /* 提示框：浅色底 + 左侧 2px 强调竖条（info 用品牌蓝，error 用危险红） */
