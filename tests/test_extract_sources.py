@@ -8,14 +8,11 @@ r"""`extract_sources()` 纯函数级用例（P1 边界）。
 """
 
 import os
-import sys
-from pathlib import Path
 
 import pytest
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+# 源码已迁入 src/（变更 20270101-src-layout）：路径由 pytest.ini 的 `pythonpath = . src` 注入，
+# 此处不再各自 sys.path.insert，保证"测试如何找到源码"只有一个真值来源。
 
 os.environ.setdefault("DeepSeek_R1_0528", "fake-model-for-test")
 os.environ.setdefault("OPENAI_API_KEY", "sk-test-placeholder")

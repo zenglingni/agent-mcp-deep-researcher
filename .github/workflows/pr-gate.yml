@@ -42,11 +42,9 @@ jobs:
       - name: Verify dependency consistency
         run: python -m pip check
 
-      # ② 语法/导入级冒烟（8 个业务脚本）
-      - name: Compile smoke (8 business scripts)
-        run: |
-          python -m compileall -q client_server.py graph.py research_server.py \
-            streamlit_app.py search_api.py translate_api.py read_link.py use_browser.py
+      # ② 语法/导入级冒烟（8 个业务脚本，已迁入 src/，变更 20270101-src-layout）
+      - name: Compile smoke (src)
+        run: python -m compileall -q src
 
       # ②-1 静态检查（SDD-2027-004）：口径见 ruff.toml，仅 F(pyflakes)+E9(语法)
       #      必须用 `ruff check .` 而非显式路径：ruff 对显式路径不应用 extend-exclude，
@@ -54,7 +52,7 @@ jobs:
       - name: Lint (ruff)
         run: python -m ruff check .
 
-      # ②-2 静态类型（SDD-2027-004）：白名单模式，口径见 mypy.ini（仅 client_server.py）
+      # ②-2 静态类型（SDD-2027-004）：白名单模式，口径见 mypy.ini（仅 src/client_server.py）
       - name: Type check (mypy)
         run: python -m mypy
 

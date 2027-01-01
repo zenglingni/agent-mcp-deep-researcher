@@ -13,7 +13,8 @@ omit =
     browser_use/*
     # 历史死代码：client_server.py:34 有 research_graph = make_graph()，
     # 但全仓再无非 import 之外的使用，端点走 create_react_agent 直连，不经过此图
-    graph.py
+    # 源码已迁入 src/（变更 20270101-src-layout），豁免路径同步更新
+    src/graph.py
     tests/*
     .venv/*
 

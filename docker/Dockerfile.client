@@ -10,8 +10,9 @@ RUN pip install --no-cache-dir --timeout 120 --retries 10 -r requirements.txt
 
 # Copy application code
 # 密钥不入镜像：不再 COPY .env，改由 docker compose 的 env_file 注入（SDD-2027-002）
-COPY client_server.py .
-COPY graph.py .
+# 源码已迁入 src/（变更 20270101-src-layout）：只取本镜像需要的两个文件，
+# 与迁移前镜像内容完全一致（仍是 /app 下平铺的 *.py），CMD 不变。
+COPY src/client_server.py src/graph.py ./
 
 # Expose port
 EXPOSE 8080

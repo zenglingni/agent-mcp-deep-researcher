@@ -16,10 +16,9 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --timeout 120 --retries 10 -r requirements.txt
 
 # research_server.py 依赖以下本地模块与 vendored 包，必须一并复制，否则启动即 ImportError
-COPY research_server.py .
-COPY read_link.py .
-COPY search_api.py .
-COPY translate_api.py .
+# 源码已迁入 src/（变更 20270101-src-layout）：仍平铺到 /app，CMD 与 WORKDIR 不变，
+# 因此 /app/browser_use 与 /app/*.py 的导入关系与迁移前完全一致。
+COPY src/research_server.py src/read_link.py src/search_api.py src/translate_api.py ./
 COPY browser_use/ ./browser_use/
 
 EXPOSE 8000

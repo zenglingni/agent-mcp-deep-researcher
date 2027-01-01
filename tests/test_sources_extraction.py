@@ -36,15 +36,10 @@ r"""锁定 Bug：/research 返回的 sources 存在重复条目、尾随标点�
 
 import json
 import os
-import sys
-from pathlib import Path
 
 import pytest
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
-
+# 源码已迁入 src/（变更 20270101-src-layout）：路径由 pytest.ini 的 `pythonpath = . src` 注入。
 # 必须在导入被测模块前固定环境：client_server 在模块级用 DeepSeek_R1_0528 /
 # OPENAI_API_KEY / OPENAI_BASE_URL 构造 ChatOpenAI，本测试不发起任何真实调用。
 os.environ.setdefault("DeepSeek_R1_0528", "fake-model-for-test")

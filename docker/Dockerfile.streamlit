@@ -10,7 +10,8 @@ RUN pip install --no-cache-dir --timeout 120 --retries 10 -r requirements.txt
 
 # Copy application code
 # 密钥不入镜像：不再 COPY .env，改由 docker compose 的 env_file 注入（SDD-2027-002）
-COPY streamlit_app.py .
+# 源码已迁入 src/（变更 20270101-src-layout）：镜像内仍是 /app/streamlit_app.py，CMD 不变
+COPY src/streamlit_app.py .
 
 # Expose port
 EXPOSE 8501

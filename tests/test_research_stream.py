@@ -12,13 +12,9 @@ r"""/research 流式契约用例（P0/P1）。
 import asyncio
 import json
 import os
-import sys
 import threading
-from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+# 源码已迁入 src/（变更 20270101-src-layout）：路径由 pytest.ini 的 `pythonpath = . src` 注入。
 
 os.environ.setdefault("DeepSeek_R1_0528", "fake-model-for-test")
 os.environ.setdefault("OPENAI_API_KEY", "sk-test-placeholder")
