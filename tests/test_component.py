@@ -14,6 +14,8 @@ r"""L2 组件测试：单个服务内部的完整装配（变更 20270101-test-p
 
 import asyncio
 import json
+import subprocess
+import sys
 from datetime import datetime
 
 import pytest
@@ -592,6 +594,72 @@ def test_thin_wrappers_should_delegate_arguments(monkeypatch) -> None:
     assert calls["search"] == "MCP"
     assert calls["link"] == "https://example.com"
     assert calls["tr"] == ("hello", "ja")
+
+
+# ----------------------------------------------------------------------------
+# C-17 启动期依赖边界（变更 20270101-lazy-import）
+#
+# 为什么必须在**子进程**里断言：pytest 主进程在 C-02x / C-07x 等用例里已经
+# monkeypatch 过 research_server.Agent / DocumentConverter，这两步取旧值就会把
+# docling / browser_use 真正导进 sys.modules；在主进程里断言「导入后不含这两个包」
+# 必然是假阴性（永远看到"已加载"）。
+#
+# 本用例只看装配边界，不测耗时——耗时属 L8 性能层的 P-06。
+# ----------------------------------------------------------------------------
+
+# 子进程探针代码。用 __SRC__ 占位而非 f-string：探针里有大量 JSON 花括号，
+# f-string 需要成对转义，既易错又难读。
+_BOOTSTRAP_PROBE = '''
+import json
+import sys
+
+sys.path.insert(0, __SRC__)
+
+import research_server
+
+
+def _loaded(prefix):
+    """判断某个包（含子模块）是否已进入 sys.modules。"""
+    return any(name == prefix or name.startswith(prefix + ".") for name in sys.modules)
+
+
+print(json.dumps({
+    "docling_loaded": _loaded("docling"),
+    "browser_use_loaded": _loaded("browser_use"),
+    "lazy_names": sorted(getattr(research_server, "_LAZY_IMPORTS", {})),
+    "has_module_getattr": callable(getattr(research_server, "__getattr__", None)),
+}))
+'''
+
+
+def test_import_should_not_pull_heavy_dependencies(repo_root) -> None:
+    """C-17：导入 research_server 不得把 docling / browser_use 拉进内存（启动耗时纪律）。
+
+    这两个包只被 `get_article_content_str()` 与 `web_search()` / `browse_url()` 使用，
+    放在模块顶层会让进程启动、以及每个导入它的测试都白付约 8.2 秒。
+    """
+    probe = _BOOTSTRAP_PROBE.replace("__SRC__", repr(str(repo_root / "src")))
+
+    completed = subprocess.run(
+        [sys.executable, "-c", probe],
+        capture_output=True,
+        text=True,
+        timeout=180,
+        check=False,
+    )
+
+    assert completed.returncode == 0, f"子进程导入 research_server 失败：{completed.stderr[-2000:]}"
+    payload = json.loads(completed.stdout.strip().splitlines()[-1])
+
+    # 核心断言：启动期不得触碰重依赖
+    assert payload["docling_loaded"] is False, "导入期就加载了 docling，冷启动会被拖慢约 6 秒"
+    assert payload["browser_use_loaded"] is False, "导入期就加载了 browser_use，冷启动会被拖慢约 2 秒"
+
+    # 惰性表必须恰好覆盖这两个名字，否则工具首次调用会 NameError
+    assert payload["lazy_names"] == ["Agent", "DocumentConverter"]
+
+    # 模块级 __getattr__ 是"属性访问仍可用"的前提（既有用例靠它注入替身）
+    assert payload["has_module_getattr"] is True
 
 
 # ============================================================================

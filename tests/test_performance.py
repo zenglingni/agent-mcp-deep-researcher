@@ -12,6 +12,8 @@ r"""L8 性能测试：SLA 与退化保护（变更 20270101-test-pyramid）。
 运行：`.venv/bin/python -m pytest -q -m performance --no-cov -s`
 """
 
+import subprocess
+import sys
 import time
 
 import pytest
@@ -125,3 +127,33 @@ def test_empty_tool_output_should_not_add_perf_penalty(monkeypatch) -> None:
 
     print(f"[perf] empty tool output request = {elapsed * 1000:.1f} ms")
     assert elapsed < 0.5
+
+
+def test_research_server_cold_import_should_stay_under_budget(repo_root) -> None:
+    """P-06：`research_server` 冷导入上限 5 s（变更 20270101-lazy-import）。
+
+    基线（改造前实测）：8.57 s，其中 docling 6.16 s、browser_use 2.09 s。
+    改造后目标 ≤2.5 s；本用例阈值放到 5 s，原因是 CI runner 普遍更慢，
+    紧阈值会变成 flaky。5 s 已足以挡住"有人把重依赖又挪回模块顶层"这类数量级退化。
+
+    为什么用子进程：同一进程里 import 只会发生一次，无法重复计时；
+    子进程还能同时保证 sys.modules 干净，测到的就是真实冷启动水位。
+    """
+    probe = f"import sys; sys.path.insert(0, {str(repo_root / 'src')!r}); import research_server"
+
+    samples: list[float] = []
+    for _ in range(3):
+        start = time.perf_counter()
+        completed = subprocess.run(
+            [sys.executable, "-c", probe],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+        )
+        samples.append(time.perf_counter() - start)
+        assert completed.returncode == 0, f"子进程导入失败：{completed.stderr[-2000:]}"
+
+    best = min(samples)
+    print(f"[perf] research_server 冷导入 3 次 = {[round(item, 2) for item in samples]} s，最小 {best:.2f} s")
+    assert best < 5.0, f"冷导入 {best:.2f}s，超出 5s 上限；检查是否又有重依赖被放回模块顶层"

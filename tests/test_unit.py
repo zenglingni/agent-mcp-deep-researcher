@@ -521,3 +521,91 @@ def test_search_by_serpapi_should_pass_params_and_dump_data(monkeypatch) -> None
     assert captured["q"] == "MCP"
     assert captured["engine"] == "google"
     assert captured["api_key"] == search_api.serpapi_key
+
+
+# ============================================================================
+# U-06 惰性导入机制（变更 20270101-lazy-import）
+#
+# 目的：把 research_server 的启动耗时从"导入期"挪到"首次调用期"，同时保证
+# ① 已缓存的属性不再导入 ② 登记名首次访问按映射导入并写回缓存 ③ 未登记名抛 AttributeError。
+#
+# 为什么用 fractions 而非真实重依赖：这些是**纯单元用例**，必须离线且毫秒级。
+# fractions 是标准库、无副作用，用它验证"导入并写回"这条分支最快也最干净；
+# 真实重依赖（docling / browser_use）的边界由 test_component.py 的 C-17 在子进程里验证。
+# ============================================================================
+
+
+def _clear_lazy_probe(name: str) -> None:
+    """清掉探针名字在模块全局里的残留，避免污染后续用例。
+
+    `_lazy_attr` 会把解析结果写回模块 globals()（这正是它"只导入一次"的实现方式），
+    测试必须自己负责清理；monkeypatch 只能还原它自己设置过的属性，管不到这种写入。
+    """
+    research_server.__dict__.pop(name, None)
+
+
+def test_lazy_attr_should_return_cached_global_without_importing(monkeypatch) -> None:
+    """U-06a：模块全局已有同名对象时必须直接返回，且一次导入都不许发生。"""
+    sentinel = object()
+    # raising=False 是必须的：模块级 __getattr__ 对未登记属性会抛 AttributeError，
+    # monkeypatch 默认 raising=True 会把这个"属性尚不存在"当成错误。
+    monkeypatch.setattr(research_server, "_LAZY_PROBE_CACHED", sentinel, raising=False)
+
+    def _forbidden_import(_name):
+        raise AssertionError("命中了缓存分支却仍然执行了 import")
+
+    monkeypatch.setattr("importlib.import_module", _forbidden_import)
+
+    assert research_server._lazy_attr("_LAZY_PROBE_CACHED") is sentinel
+
+
+def test_lazy_attr_should_import_and_cache_registered_name(monkeypatch) -> None:
+    """U-06b：登记名首次访问按映射导入，并把结果写回模块全局（第二次零导入）。"""
+    import fractions
+
+    monkeypatch.setitem(research_server._LAZY_IMPORTS, "_LAZY_PROBE_FRACTION", ("fractions", "Fraction"))
+    try:
+        resolved = research_server._lazy_attr("_LAZY_PROBE_FRACTION")
+
+        assert resolved is fractions.Fraction
+        # 写回缓存是"只导入一次"的前提，必须显式断言
+        assert research_server.__dict__["_LAZY_PROBE_FRACTION"] is fractions.Fraction
+
+        def _forbidden_import(_name):
+            raise AssertionError("第二次访问命中缓存分支，却仍然执行了 import")
+
+        monkeypatch.setattr("importlib.import_module", _forbidden_import)
+        assert research_server._lazy_attr("_LAZY_PROBE_FRACTION") is fractions.Fraction
+    finally:
+        _clear_lazy_probe("_LAZY_PROBE_FRACTION")
+
+
+def test_lazy_attr_should_reject_unregistered_name() -> None:
+    """U-06c：未登记的名字必须立刻失败，不能退化成"随便导点什么"。"""
+    with pytest.raises(AttributeError, match="_LAZY_PROBE_UNKNOWN"):
+        research_server._lazy_attr("_LAZY_PROBE_UNKNOWN")
+
+
+def test_module_getattr_should_serve_registered_names(monkeypatch) -> None:
+    """U-06d：`research_server.<属性>` 这种访问方式必须仍能取到登记名的真实对象。"""
+    import fractions
+
+    monkeypatch.setitem(research_server._LAZY_IMPORTS, "_LAZY_PROBE_ATTR", ("fractions", "Fraction"))
+    try:
+        assert getattr(research_server, "_LAZY_PROBE_ATTR") is fractions.Fraction
+    finally:
+        _clear_lazy_probe("_LAZY_PROBE_ATTR")
+
+
+def test_module_getattr_should_raise_attribute_error_for_unknown() -> None:
+    """U-06e：访问未登记属性必须抛 AttributeError，且消息里带属性名，便于排查拼写错误。"""
+    with pytest.raises(AttributeError, match="_LAZY_PROBE_MISSING"):
+        getattr(research_server, "_LAZY_PROBE_MISSING")
+
+
+def test_lazy_import_table_should_cover_only_heavy_dependencies() -> None:
+    """U-06f：惰性表必须恰好覆盖两个重依赖，且不得把轻依赖也塞进去（避免无谓间接层）。"""
+    assert research_server._LAZY_IMPORTS == {
+        "Agent": ("browser_use", "Agent"),
+        "DocumentConverter": ("docling.document_converter", "DocumentConverter"),
+    }
