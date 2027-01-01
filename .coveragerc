@@ -1,20 +1,25 @@
-# 覆盖率口径（2026-12-31 确立）
+# 覆盖率口径（2026-12-31 确立；2027-01-01 由 20270101-test-pyramid 扩面）
 #
-# 测量范围只含 client_server.py —— 其余模块（research_server / streamlit_app /
-# search_api / translate_api / read_link）尚未有测试，若一并计入会把总覆盖率
-# 拉成"看起来很低"的噪音，反而诱导用假测试刷数字。
+# 测量范围为 src/ 全量（`pytest.ini` 的 `--cov=src`）：
+#   扩面的前提是五个模块都已补上用例（research_server / streamlit_app / search_api /
+#   translate_api / read_link），否则总覆盖率只是"看起来很低"的噪音。
 #
-# 阈值 95% 写在 pytest.ini 的 --cov-fail-under，与本文档配套使用。
+# 阈值分两层：
+#   1. 整体行覆盖 80% —— 写在 pytest.ini 的 --cov-fail-under
+#   2. 核心模块行/分支阈值 —— 由 .github/scripts/coverage_gate.py 校验
+#      （pytest-cov 的 fail-under 是全局单值，无法按模块设阈值）
 
 [run]
 branch = True
 omit =
     # vendored 第三方代码：无 version、无 License，不归本项目维护
     browser_use/*
-    # 历史死代码：client_server.py:34 有 research_graph = make_graph()，
+    # 历史死代码：src/client_server.py:34 有 research_graph = make_graph()，
     # 但全仓再无非 import 之外的使用，端点走 create_react_agent 直连，不经过此图
-    # 源码已迁入 src/（变更 20270101-src-layout），豁免路径同步更新
     src/graph.py
+    # browser-use 的一次性演示脚本（`if __name__ == "__main__"` 里跑一个写死任务），
+    # 不是服务、不被任何入口 import、无业务分支；为它造用例只会产出"为覆盖率而写"的假测试
+    src/use_browser.py
     tests/*
     .venv/*
 

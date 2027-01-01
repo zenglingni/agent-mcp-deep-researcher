@@ -81,20 +81,27 @@ jobs:
             --junitxml=artifacts/junit.xml \
             --cov-report=xml:artifacts/coverage.xml
 
-      # ④ 覆盖率基线：pytest.ini 已 fail-under=95，此处再显式断言一次便于日志定位
-      - name: Assert coverage baseline (>=95%)
-        run: python -m coverage report --fail-under=95
+      # ④ 覆盖率门禁（变更 20270101-test-pyramid 改为两层口径）
+      #    第一层：整体行覆盖 ≥80%，已由 pytest.ini 的 --cov-fail-under=80 强制执行
+      #    第二层：核心模块行/分支阈值，pytest-cov 无法按模块设阈值，交由脚本校验
+      - name: Coverage gate (per-module)
+        run: |
+          mkdir -p artifacts
+          python -m coverage json -o artifacts/coverage.json
+          python .github/scripts/coverage_gate.py artifacts/coverage.json
 
       # ⑤ 收集数守卫：防止用例被静默移出收集范围（AGENTS.md §4 反作弊条款）
-      #    基线 58 = 56 条离线 + 2 条集成；--collect-only 统计的是收集总数，
-      #    不扣除 -m 的 deselect（2026-12-31 实测输出 "collected tests: 58"）
+      #    基线 172 = 155 条默认层（单元/组件/契约/数据/安全）
+      #             + 17 条非默认层（集成 2 / E2E 9 / 性能 6）；
+      #    --collect-only 统计的是收集总数，不扣除 -m 的 deselect
+      #    （2027-01-01 实测输出 "155/172 tests collected (17 deselected)"）
       - name: Guard collected test count
         run: |
           count=$(python -m pytest --collect-only -q 2>/dev/null \
-            | grep -oE '[0-9]+ tests collected' | grep -oE '^[0-9]+' | tail -1)
+            | grep -oE '[0-9]+/[0-9]+ tests collected' | grep -oE '/[0-9]+' | tr -d '/' | tail -1)
           echo "collected tests: ${count:-<none>}"
-          if [ -z "$count" ] || [ "$count" -lt 58 ]; then
-            echo "收集用例数低于基线 58，疑似用例被删除或移出收集范围"; exit 1
+          if [ -z "$count" ] || [ "$count" -lt 172 ]; then
+            echo "收集用例数低于基线 172，疑似用例被删除或移出收集范围"; exit 1
           fi
 
       # ⑥ 制品归档（规则 7）；Q6 已确认维持 artifact 90 天，不做永久归档
