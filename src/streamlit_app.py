@@ -9,6 +9,8 @@ import streamlit as st
 import json
 from dotenv import load_dotenv
 
+import ui_auth
+
 # 本模块日志器。Streamlit 会把脚本当 __main__ 执行，故 basicConfig 放在文件末尾的入口块里
 logger = logging.getLogger(__name__)
 
@@ -334,6 +336,22 @@ UI_TEXT = {
     "body_empty": "错误：空响应",
     "body_stream": "错误：无法读取报告流。{error}",
     "body_unreachable": "错误：无法连接研究服务",
+    # ── 登录（变更 20270101-ui-zh-cn-auth，方案 A：凭证只存会话，刷新即退出）────
+    "auth_login": "登录",
+    "auth_logout": "退出登录",
+    "auth_status_out": "未登录",
+    "auth_status_in": "已登录：{phone}",
+    "auth_panel_title": "登录后即可生成报告",
+    "auth_panel_hint": "登录状态只保存在当前页面，刷新后需要重新登录。",
+    "auth_phone_label": "手机号",
+    "auth_phone_placeholder": "请输入 11 位手机号",
+    "auth_code_label": "验证码",
+    "auth_code_placeholder": "6 位数字验证码",
+    "auth_send": "获取验证码",
+    "auth_resend": "重新获取({seconds}秒)",
+    "auth_sent": "验证码已发送至 {phone}",
+    "auth_terms": "我已阅读并同意《用户协议》与《隐私政策》",
+    "auth_pending_hint": "已为你保留主题「{topic}」，登录后再次点击「生成报告」即可。",
 }
 
 # 显示值 → 提交值分离：界面显示中文/品牌写法，请求体仍是英文枚举（方案 §6）
@@ -365,6 +383,11 @@ def query_research_api(topic, depth="medium", format="markdown"):
             json={"topic": topic, "depth": depth, "format": format},
             stream=True  # Enable streaming
         )
+        # 401 = 会话失效：清凭证并回到登录卡片（提示文案由 expire_session 写入 auth_error）。
+        # 在这里中止而不是继续往下走，避免落进「无法连接研究服务」的误导提示。
+        if getattr(response, "status_code", None) == 401:
+            ui_auth.expire_session()
+            st.rerun()
         response.raise_for_status() # Raise an exception for bad status codes
         # For streaming, we will process the response line by line or chunk by chunk
         # The actual processing will happen where this function is called.
@@ -402,6 +425,65 @@ def _start_report(draft_topic=""):
     st.rerun()
 
 
+def _render_login_panel():
+    """页内登录卡片（手机号 OTP）。
+
+    20270101-ui-zh-cn-auth 偏离记录：design.md §4.1 原计划用 `st.dialog` 弹窗，
+    实测 AppTest 无法稳定驱动弹窗内的控件，登录流程会退化成不可自动化；
+    改为页内卡片（同一批控件、同一套校验），交互路径与文案仍遵循 ui-spec.md §4.3~4.5。
+    """
+    st.subheader(UI_TEXT["auth_panel_title"])
+    st.caption(UI_TEXT["auth_panel_hint"])
+
+    if st.session_state.auth_error:
+        st.error(st.session_state.auth_error)
+
+    pending_topic = st.session_state.auth_pending_topic
+    if pending_topic:
+        st.info(UI_TEXT["auth_pending_hint"].format(topic=pending_topic))
+
+    phone = st.text_input(
+        UI_TEXT["auth_phone_label"],
+        key="auth_phone",
+        placeholder=UI_TEXT["auth_phone_placeholder"],
+    )
+
+    remaining = ui_auth.code_cooldown_remaining()
+    if remaining > 0:
+        # 冷却期内禁用，避免前端伪造「已发送」并压住短信轰炸（design.md §8）
+        st.button(UI_TEXT["auth_resend"].format(seconds=remaining), key="auth_send_btn", disabled=True)
+    elif st.button(UI_TEXT["auth_send"], key="auth_send_btn"):
+        error = ui_auth.send_code(phone)
+        st.session_state.auth_error = error
+        if error is None:
+            ui_auth.mark_code_sent()
+        st.rerun()
+
+    if st.session_state.auth_code_sent_at:
+        st.caption(UI_TEXT["auth_sent"].format(phone=ui_auth.mask_phone(phone)))
+
+    code = st.text_input(
+        UI_TEXT["auth_code_label"],
+        key="auth_code",
+        placeholder=UI_TEXT["auth_code_placeholder"],
+        max_chars=6,
+    )
+    agreed = st.checkbox(UI_TEXT["auth_terms"], key="auth_terms")
+
+    if st.button(UI_TEXT["auth_login"], key="auth_login_btn", type="primary", width="stretch"):
+        error = None if agreed else ui_auth.ERROR_TEXT["terms_required"]
+        if error is None:
+            error = ui_auth.verify_code(phone, code)
+        st.session_state.auth_error = error
+        if error is None:
+            # 登录成功：把被拦截的主题回填成表单初值，下次新建报告时生效
+            topic = st.session_state.auth_pending_topic
+            if topic:
+                st.session_state.draft_topic = topic
+            st.session_state.auth_pending_topic = ""
+        st.rerun()
+
+
 def main():
     # Set up the page
     st.set_page_config(
@@ -426,6 +508,13 @@ def main():
 
     if "draft_topic" not in st.session_state:
         st.session_state.draft_topic = ""
+
+    # 登录相关会话键（auth_*）与上面四个既有键互不影响
+    ui_auth.ensure_state()
+
+    # 登录卡片固定在正文最上方：被生成拦截、侧栏点「登录」、401 过期都靠它承接
+    if ui_auth.configured() and st.session_state.auth_panel_open:
+        _render_login_panel()
 
     # Sidebar: 只有「新建 / 报告列表 / 设置」三块，不再各自加标题
     with st.sidebar:
@@ -472,6 +561,21 @@ def main():
             help=UI_TEXT["format_help"],
         )
 
+        # 账号区（未配置认证时整块隐藏，行为与改造前一致）
+        if ui_auth.configured():
+            st.divider()
+            if ui_auth.logged_in():
+                st.caption(UI_TEXT["auth_status_in"].format(phone=st.session_state.auth_user["phone_masked"]))
+                if st.button(UI_TEXT["auth_logout"], key="logout_btn"):
+                    # 只清 auth_*，不动 reports（design.md §6）
+                    ui_auth.logout()
+                    st.rerun()
+            else:
+                st.caption(UI_TEXT["auth_status_out"])
+                if st.button(UI_TEXT["auth_login"], key="login_btn"):
+                    ui_auth.begin_login("")
+                    st.rerun()
+
     # Main content area
     if not st.session_state.reports:
         # 空状态：一行引导 + 三个可点击起点，替掉原来只有一句 st.info 的空页
@@ -500,6 +604,12 @@ def main():
 
 
         if submit_button and topic:
+            # 生成入口鉴权闸门：未登录先登录，不发起任何研究请求（design.md §7）。
+            # 降级模式（未配置认证）下 login_required() 恒 False，行为与改造前一致。
+            if ui_auth.login_required():
+                ui_auth.begin_login(topic)
+                st.rerun()
+
             report_placeholder = st.empty() # Placeholder for streaming the report
             current_report_content = ""
             current_report_sources = []
