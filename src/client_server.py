@@ -1,4 +1,30 @@
-# client_server.py
+"""研究报告 API：`POST /research`，把"采集 → 写作 → 出源"整条链路收在一个流式响应里。
+
+职责：
+    - 接收 `{topic, depth, format}`，用一个 ReAct agent 通过 MCP 工具采集资料；
+    - 再用 `model.astream` 把报告**边生成边吐**给客户端（`text/plain` 流）；
+    - 最后从**工具输出**里抽出来源 URL，作为流末尾的元数据帧发出。
+
+流式协议（对外契约，改动等于破坏兼容）：
+    响应体 = 报告正文若干片段 + `"\\nENDOFTEXTSTREAM\\n"` + 一段 JSON。
+    末尾 JSON 形如 `{"report_complete": true, "sources": [{"url": ...}]}`；
+    异常分支同样会发这个分界符，只是 `report_complete` 为 false 且带 `error` 字段
+    —— 否则客户端无法区分"正常结束"与"中途失败"。
+
+为什么不用 SSE 的 `text/event-stream`：
+    当前客户端（`streamlit_app.py`）按行读 `iter_lines()` 并用启发式判断 JSON，
+    media_type 仍是 `text/plain`。改成真 SSE 属独立立项，不在注释变更范围内。
+
+关键实现约束（改代码前必读）：
+    - `recursion_limit` 必须 ≥ 10：提示词允许 4 次工具调用，调小会触发
+      `GraphRecursionError` 让整次请求失败；
+    - 首字节必须先 `yield "\\n"`：采集阶段可能耗时数十秒，不先返回会让客户端/代理
+      判定为空响应而断开；
+    - 工具消息的 `content` 可能是**内容块列表**而非字符串，必须先拍平成文本。
+
+启动方式：`python src/client_server.py`，uvicorn 监听 0.0.0.0:8080。
+"""
+
 import logging
 import os
 import re
@@ -39,12 +65,24 @@ research_graph = make_graph()
 
 
 class ResearchRequest(BaseModel):
+    """`POST /research` 的请求体。
+
+    三个字段都参与提示词拼装；`depth` 与 `format` 是**可选**的，
+    缺省时分别回落 `"shallow"` / `"markdown"`，保证老客户端只传 `topic` 也能用。
+    """
+
     topic: str
     depth: Optional[str] = "shallow"  # "shallow", "medium", "deep"
     format: Optional[str] = "markdown"  # "markdown", "text"
 
 
 class ResearchResponse(BaseModel):
+    """非流式场景下的响应形状（报告 + 来源）。
+
+    现状：端点已改为 `StreamingResponse`，本模型**未被任何代码引用**，
+    仅保留作为"响应语义"的声明式文档（`@app.post` 上的 `response_model` 已移除）。
+    """
+
     report: str
     sources: List[Dict[str, str]]
 
@@ -126,12 +164,42 @@ def extract_sources(text: str) -> List[Dict[str, str]]:
 
 @app.post("/research") # Removed response_model for StreamingResponse
 async def research(request: ResearchRequest):
-    """
-    Process a research request and generate a comprehensive report, streaming the output.
+    """生成研究报告，以 `text/plain` 流式返回正文，并在流末尾追加元数据帧。
+
+    参数：
+        request: `ResearchRequest`，含 `topic` / `depth` / `format`。
+
+    返回：
+        `StreamingResponse`，分帧格式见模块 docstring。
+
+    异常：
+        端点本身**不抛**：所有异常都在内层生成器里被捕获，转成
+        `{"report_complete": false, "error": ...}` 的结束帧。
+        原因是在生成器里 `raise HTTPException` 已经太晚（响应头已发出），
+        客户端只会看到连接中断。
+
+    外层/内层职责划分：
+        外层只负责把生成器包成 `StreamingResponse`；
+        真正的采集、写作、出源全在内层 `stream_report_content()` 里，
+        因为这两步都是长耗时 IO，必须逐步 yield 而不是先算完再返回。
     """
     async def stream_report_content():
+        """流式生成器：依次产出占位换行、报告片段、结束元数据帧。
+
+        产出顺序（客户端按此顺序解析，顺序即协议）：
+            1. `"\\n"` —— 占位，确保采集阶段也有首字节；
+            2. 报告正文片段，逐块 yield；
+            3. `"\\nENDOFTEXTSTREAM\\n{json}"` —— 结束帧，含 `report_complete` 与 `sources`。
+
+        异常处理：内部 `try/except` 捕获**全部**异常，转成
+        `{"report_complete": false, "error": ...}` 的结束帧继续发出，
+        而不是让生成器抛出（此时响应头已发，抛异常客户端只会看到连接中断）。
+        """
         try:
             # Connect to MCP servers
+            # 只连一个 MCP 服务（8000 端口的 research_server）；URL 从 BROWSER_SERVER_URL 读，
+            # 缺省 localhost 仅适合本机开发 —— macOS 会把 localhost 解析成 IPv6，
+            # 而服务监听 IPv4 时会连接失败，务必在 .env 里显式写 127.0.0.1。
             mcp_client = MultiServerMCPClient({
                 "research": {
                     "url": os.environ.get("BROWSER_SERVER_URL", "http://localhost:8000/sse"),
@@ -140,13 +208,18 @@ async def research(request: ResearchRequest):
             })
 
             # Get tools from MCP servers
+            # 工具清单完全由对端服务决定：这里不校验、不筛选，
+            # 因此 `research_server` 增删工具会直接影响本端点的行为（契约见 test_contract.py）
             tools = await mcp_client.get_tools()
             logger.debug("MCP 工具清单：%r", tools)
 
             # Create a ReAct agent with the tools
+            # 参数顺序固定为 (model, tools)：顺序写反不会报错，但 agent 会拿不到工具
             agent = create_react_agent(model, tools)
 
             # Prepare the prompt based on the research request
+            # 三档深度的差异只体现在"一句话指令"上，不影响工具预算；
+            # 未识别的 depth 值回落到 medium（`.get(key, 默认)` 的第二参数）
             depth_instructions = {
                 "shallow": "Conduct a brief overview of the topic, focusing on key points.",
                 "medium": "Conduct a comprehensive analysis of the topic, including key aspects and some details.",
