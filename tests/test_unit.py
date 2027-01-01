@@ -34,6 +34,7 @@ import client_server  # noqa: E402
 import read_link  # noqa: E402
 import research_server  # noqa: E402
 import search_api  # noqa: E402
+import streamlit_app  # noqa: E402
 import translate_api  # noqa: E402
 from client_server import extract_sources  # noqa: E402
 
@@ -674,3 +675,33 @@ def test_first_lines_should_use_real_encoder_when_available(monkeypatch) -> None
     research_server.first_lines("A" * 200, chunk_size=20)
 
     assert used["fake"] is True, "encoder 可用时仍走了降级分支"
+
+
+# ============================================================================
+# UI 表现层纯函数（变更 20270101-ui-redesign）
+#
+# 只测 `streamlit_app._format_source`：把服务端 sources 元素渲染成「域名 · 标题」。
+# UI 装配语义属 test_component.py（C 段）。
+# ============================================================================
+
+
+def test_format_source_should_strip_www_prefix() -> None:
+    """U-UI-01：`www.` 前缀必须剥离，避免同一站点显示成两种写法。"""
+    assert streamlit_app._format_source({"url": "https://www.example.com/a"}) == "example.com"
+
+
+def test_format_source_should_append_title_when_present() -> None:
+    """U-UI-02：有 title 时按「域名 · 标题」展示。"""
+    source = {"url": "https://example.com/a", "title": "示例页面"}
+    assert streamlit_app._format_source(source) == "example.com · 示例页面"
+
+
+def test_format_source_should_ignore_blank_title() -> None:
+    """U-UI-03：title 为空白串时不得渲染出「域名 · 」这种悬空分隔符。"""
+    assert streamlit_app._format_source({"url": "https://example.com/a", "title": "   "}) == "example.com"
+
+
+def test_format_source_should_fall_back_when_url_unparsable_or_absent() -> None:
+    """U-UI-04：无 netloc 时回退原始 url；url 与 title 均缺失时回退占位文案。"""
+    assert streamlit_app._format_source({"url": "not a url"}) == "not a url"
+    assert streamlit_app._format_source({}) == "Unknown source"

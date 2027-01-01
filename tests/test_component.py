@@ -695,22 +695,40 @@ def _new_report_app(repo_root):
 
 
 def test_streamlit_should_show_welcome_when_no_report(repo_root) -> None:
-    """C-09：首次进入且无报告时，必须给出可操作的引导文案而不是空白页。"""
+    """C-09：首次进入且无报告时，必须给出引导文案 + 可点击示例主题，而不是空白页。
+
+    20270101-ui-redesign 修正：空状态由「一句 st.info 提示」升级为
+    「引导文案（st.markdown）+ 3 个示例主题按钮」，故断言从 `at.info` 改为 `at.markdown`
+    与按钮集合；同时校验 CSS 注入块确实进入渲染输出。
+    """
+    import streamlit_app
     from streamlit.testing.v1 import AppTest
 
     at = AppTest.from_file(str(repo_root / "src" / "streamlit_app.py"), default_timeout=30)
     at.run()
 
     assert not at.exception
-    assert any("Welcome" in item.value for item in at.info)
+    rendered = "\n".join(item.value for item in at.markdown)
+    # 样式块注入点存在（只能证明「注入了」，能否在浏览器生效需人工目视）
+    assert "stAppViewContainer" in rendered
+    # 引导文案以 muted caption 呈现
+    assert any("Pick a starting point" in item.value for item in at.caption)
+    # 3 个示例主题必须都可点击（侧栏 New Report 也在 at.button 里，故用包含关系）
+    labels = {item.label for item in at.button}
+    assert set(streamlit_app.EXAMPLE_TOPICS) <= labels
 
 
 def test_streamlit_new_report_should_expose_form(repo_root) -> None:
-    """C-10：新建报告后必须出现主题输入框与提交/清空按钮。"""
+    """C-10：新建报告后必须出现主题输入框与提交/清空按钮。
+
+    20270101-ui-redesign 修正：输入框 label 由 `Research Topic` 改为句首大写的
+    `Research topic`；`Clear` 降级为表单外的次操作按钮（key=`clear_btn`）。
+    按钮文案不变。
+    """
     at = _new_report_app(repo_root)
 
     assert not at.exception
-    assert [item.label for item in at.text_input] == ["Research Topic"]
+    assert [item.label for item in at.text_input] == ["Research topic"]
     labels = [item.label for item in at.button]
     assert "Generate Report" in labels
     assert "Clear" in labels
@@ -795,7 +813,11 @@ def test_streamlit_should_report_api_connection_failure(repo_root, monkeypatch) 
 
 
 def test_streamlit_clear_button_should_reset_report(repo_root, monkeypatch) -> None:
-    """C-15：Clear 必须清空正文与来源，且回到"请输入主题"的引导态。"""
+    """C-15：Clear 必须清空正文与来源，且回到"请输入主题"的引导态。
+
+    20270101-ui-redesign 修正：`Clear` 由 form_submit_button 降级为表单外的
+    `st.button(key="clear_btn")`，避免与主提交按钮同级误触发生成；行为断言不变。
+    """
     import requests
     import streamlit_app
 
@@ -808,11 +830,35 @@ def test_streamlit_clear_button_should_reset_report(repo_root, monkeypatch) -> N
     at.button(key="FormSubmitter:research_form-Generate Report").click().run()
     assert any(item.value for item in at.markdown)
 
-    at.button(key="FormSubmitter:research_form-Clear").click().run()
+    at.button(key="clear_btn").click().run()
 
     assert not at.exception
     assert at.session_state["reports"][1]["content"] == ""
     assert any("Enter a research topic" in item.value for item in at.info)
+
+
+def test_streamlit_example_topic_should_prefill_form(repo_root, monkeypatch) -> None:
+    """C-18（新增）：点击空状态示例主题应新建报告并预填主题，且不得触发研究请求。"""
+    import requests
+    import streamlit_app
+
+    def _explode(*_a, **_k):
+        raise AssertionError("点击示例主题只是预填表单，不应发起 /research 请求")
+
+    monkeypatch.setattr(requests, "post", _explode)
+    monkeypatch.setattr(streamlit_app.st, "rerun", lambda: None)
+
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(str(repo_root / "src" / "streamlit_app.py"), default_timeout=30)
+    at.run()
+    at.button(key="example_0").click().run()
+    # 点击后状态已变，再跑一次让表单分支渲染出来
+    at.run()
+
+    assert not at.exception
+    assert at.session_state["reports"], "点击示例主题后必须新建一份报告"
+    assert [item.value for item in at.text_input] == [streamlit_app.EXAMPLE_TOPICS[0]]
 
 
 def test_streamlit_save_report_should_write_utf8(tmp_path) -> None:
