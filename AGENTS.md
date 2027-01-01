@@ -13,17 +13,18 @@
 | --- | --- | --- |
 | 语言/运行时 | Python；本地 3.12.12，容器 `python:3.11-slim` | `python3 --version`、[Dockerfile.client](docker/Dockerfile.client) |
 | 依赖管理 | 仅 [requirements.txt](requirements.txt)，**全部未锁版本**，无 lock 文件 | 文件内容 |
-| 进程 1 | [research_server.py](research_server.py) 暴露 MCP 工具，FastMCP SSE，端口 8000 | `FastMCP(..., port=8000)`、`mcp.run_sse_async()` |
-| 进程 2 | [client_server.py](client_server.py) FastAPI `POST /research`，uvicorn 8080，流式返回 `text/plain` | 文件末尾 `uvicorn.run(..., port=8080)` |
-| 进程 3 | [streamlit_app.py](streamlit_app.py) UI，端口 8501 | [run_app.sh](run_app.sh) |
-| 库 | [graph.py](graph.py) 定义 LangGraph 流程；`/research` 实际用 `create_react_agent`，**未使用该图** | [client_server.py](client_server.py) 第 32、69 行 |
-| 工具实现 | 搜索 `search_api.py`(Tavily/SerpApi)、取页 `read_link.py`、翻译 `translate_api.py`、论文 `arxiv`、PDF OCR `docling`、浏览器 `browser_use.Agent` | 各文件 |
+| 进程 1 | [research_server.py](src/research_server.py) 暴露 MCP 工具，FastMCP SSE，端口 8000 | `FastMCP(..., port=8000)`、`mcp.run_sse_async()` |
+| 进程 2 | [client_server.py](src/client_server.py) FastAPI `POST /research`，uvicorn 8080，流式返回 `text/plain` | 文件末尾 `uvicorn.run(..., port=8080)` |
+| 进程 3 | [streamlit_app.py](src/streamlit_app.py) UI，端口 8501 | [run_app.sh](run_app.sh) |
+| 库 | [graph.py](src/graph.py) 定义 LangGraph 流程；`/research` 实际用 `create_react_agent`，**未使用该图** | [client_server.py](src/client_server.py) 第 34、143 行 |
+| 工具实现 | 搜索 `src/search_api.py`(Tavily/SerpApi)、取页 `src/read_link.py`、翻译 `src/translate_api.py`、论文 `arxiv`、PDF OCR `docling`、浏览器 `browser_use.Agent` | 各文件 |
+| 目录约定 | 业务源码统一在 `src/`（扁平模块，非包）；测试在 `tests/`；vendored `browser_use/` 留在仓库根 | 变更 `20270101-src-layout` |
 | 配置 | 全部走环境变量，且多为 `os.environ['X']` 直接取值（缺失即抛 KeyError） | [.env.example](.env.example) |
 | 数据库 | 业务代码**无**任何数据库/ORM/缓存依赖 | 全仓 grep sqlite/mysql/postgres/redis/sqlalchemy 无命中 |
-| 测试 | 已有 43 条离线用例：`test_extract_sources.py`（23）、`test_research_stream.py`（14）、`test_sources_extraction.py`（3）；`.venv/bin/python -m pytest -q` 实测 43 passed，`client_server.py` 行/分支覆盖率 100% | 实测 |
-| 测试配置 | 仓库根 `pytest.ini`（`testpaths`、`addopts` 含覆盖率门禁、`integration` marker）与 `.coveragerc`（分支统计与豁免） | 文件存在 |
-| 未测模块 | `research_server.py`、`streamlit_app.py`、`search_api.py`、`translate_api.py`、`read_link.py` 仍为零测试；`graph.py` 为死代码已豁免 | 实测 |
-| Python 环境 | **必须用 `.venv/bin/python`**；系统 `python3` 无项目依赖，导入 `client_server` 等会失败 | 实测 |
+| 测试 | 已有 73 条用例（62 条离线 + 11 条非默认）：`test_extract_sources.py`、`test_research_stream.py`、`test_sources_extraction.py`、`test_integration_smoke.py`、`test_container_compose.py`、`test_pip_audit_gate.py`；`.venv/bin/python -m pytest -q` 实测 62 passed / 11 deselected，`src/client_server.py` 行/分支覆盖率 100% | 实测（2027-01-01） |
+| 测试配置 | 仓库根 `pytest.ini`（`testpaths`、`pythonpath = . src`、`addopts` 含覆盖率门禁、`integration` marker）与 `.coveragerc`（分支统计与豁免） | 文件存在 |
+| 未测模块 | `src/research_server.py`、`src/streamlit_app.py`、`src/search_api.py`、`src/translate_api.py`、`src/read_link.py` 仍为零测试；`src/graph.py` 为死代码已豁免 | 实测 |
+| Python 环境 | **必须用 `.venv/bin/python`**；系统 `python3` 无项目依赖，导入 `client_server` 等会失败；本机裸 `python`（miniforge）的 fastapi/starlette 版本不兼容，`run_*.sh` 本地执行需前置 `.venv/bin` 到 PATH | 实测（2027-01-01） |
 | 第三方内嵌代码 | `browser_use/` 为 vendored 的 browser-use 副本，已被 git 纳管（42 文件），**无 LICENSE / version 声明** | `git ls-files browser_use` |
 | 容器编排 | [docker-compose.yml](docker-compose.yml) 引用 `browser_server.py`、`report_server.py`，**仓库中不存在** | 构建必失败（推测：COPY 阶段报错） |
 | CI | 仓库无 `.github/`、`.gitlab-ci.yml`、pre-commit 等任何 CI 配置 | 目录扫描 |
@@ -145,11 +146,10 @@ docs/maintenance/
 **当前可用的验证命令（已实测）**
 
 ```bash
-# 语法/导入级冒烟（8 个业务脚本）
-.venv/bin/python -m compileall -q client_server.py graph.py research_server.py \
-  streamlit_app.py search_api.py translate_api.py read_link.py use_browser.py
+# 语法/导入级冒烟（8 个业务脚本，均已迁入 src/）
+.venv/bin/python -m compileall -q src
 
-# 单元测试（默认已带覆盖率门禁，实测 43 passed、覆盖率 100%）
+# 单元测试（默认已带覆盖率门禁，实测 62 passed / 73 collected、覆盖率 100%）
 .venv/bin/python -m pytest -q
 
 # 仅看收集情况（确认用例是否被真正收集，避免"空跑即通过"）
@@ -174,8 +174,8 @@ docs/maintenance/
 
 | 对象 | 阈值 | 现状 |
 | --- | --- | --- |
-| `client_server.py` 语句 | ≥ 95% | 100%（91/91） |
-| `client_server.py` 分支 | ≥ 90% | 100%（20/20） |
+| `src/client_server.py` 语句 | ≥ 95% | 100%（91/91） |
+| `src/client_server.py` 分支 | ≥ 90% | 100%（20/20） |
 | 新增函数 | 必须 100% 语句 + 100% 分支 | — |
 | 项目整体 | **暂不设阈值** | 5 个模块零测试，强设只会诱导假测试 |
 
@@ -187,7 +187,7 @@ docs/maintenance/
 **豁免范围（已写入 `.coveragerc`，新增豁免必须在此登记理由）**
 
 1. `browser_use/**` —— vendored 第三方代码，无 version、无 License
-2. `graph.py` —— **历史死代码**：`client_server.py:34` 有 `research_graph = make_graph()`，全仓再无使用，端点走 `create_react_agent` 直连
+2. `src/graph.py` —— **历史死代码**：`src/client_server.py:34` 有 `research_graph = make_graph()`，全仓再无使用，端点走 `create_react_agent` 直连
 3. `if __name__ == "__main__":` 整块与 `raise NotImplementedError`
 4. 需在进程外验证的启动代码（如 `uvicorn.run`）
 
@@ -229,8 +229,8 @@ fix(api): 修复流式响应缺少 ENDOFTEXTSTREAM 分界导致来源解析丢�
 
 [why] 生成器异常分支直接 yield JSON，客户端按分界符解析会丢失 sources
 [how] 统一异常与正常路径的结束分界；补充畸形 URL 去重
-[verify] python3 -m compileall -q client_server.py -> OK；
-         新增 tests/test_client_stream.py 3 项用例已执行通过；端到端未验证
+[verify] .venv/bin/python -m compileall -q src -> OK；
+         新增 tests/test_contract.py 3 项用例已执行通过；端到端未验证
 [risk] P2；影响 /research 流式协议收尾；回滚=还原本提交
 ```
 
@@ -278,10 +278,10 @@ fix(api): 修复流式响应缺少 ENDOFTEXTSTREAM 分界导致来源解析丢�
 1. [requirements.txt](requirements.txt) 无版本锁定，环境不可复现；本机与容器 Python 版本不一致（3.12 vs 3.11）。
 2. [docker-compose.yml](docker-compose.yml) 引用的 `browser_server.py`、`report_server.py` 不存在，容器编排已与代码脱节。
 3. 配置项全部 `os.environ[...]` 硬取，缺变量时错误信息不友好；`.env.example` 中含中文说明，易被误填为真实值。
-4. `graph.py` 整条 LangGraph 流程未被 `/research` 使用，且 `collect_data` 内为 `"Simulated data collection"` 占位数据。
+4. `src/graph.py` 整条 LangGraph 流程未被 `/research` 使用，且 `collect_data` 内为 `"Simulated data collection"` 占位数据。
 5. `/research` 流式协议以字符串 `ENDOFTEXTSTREAM` 分界，客户端用启发式 JSON 判断，脆弱。
 6. 各服务存在大量 `print` 输出完整 prompt 与结果，有信息泄露与性能风险。
-7. 测试覆盖极低：仅 `tests/test_sources_extraction.py` 3 条用例（sources 抽取与归一化），`client_server`、`research_server`、`graph.py`、`streamlit_app.py`、工具层均无自动化测试；覆盖率无基线。`browser_use/` 为无版本标识的 vendored 副本。
+7. 覆盖率口径只含 `src/client_server.py`：`src/research_server.py`、`src/streamlit_app.py`、`src/search_api.py`、`src/translate_api.py`、`src/read_link.py` 仍为零测试、未纳入统计（分层测试体系见变更 `20270101-test-pyramid`）。`browser_use/` 为无版本标识的 vendored 副本。
 8. 端口规划分散（8000/8001/8080/8501 分别散落在代码、脚本、compose 中），无双处一致性校验。
 9. `/research` 的 sources 抽取已改为纯函数 `extract_sources()`，但端到端行为（真实检索下 sources 数量与质量）尚未在修复后回归验证。
 ---
