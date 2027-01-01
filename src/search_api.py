@@ -1,9 +1,12 @@
 import json
+import logging
 import os
-from pprint import pprint
 
 import serpapi
 from dotenv import load_dotenv
+
+# 库模块只取 logger、不做 basicConfig：否则会篡夺宿主的日志配置
+logger = logging.getLogger(__name__)
 
 # Load environment variables
 load_dotenv()
@@ -40,7 +43,8 @@ def search_by_tavily(q) -> str:
 
     response = requests.request("POST", url, json=payload, headers=headers)
 
-    print(response.text)
+    # 完整响应正文只进 DEBUG：默认 INFO 下既不泄露检索原文，也不做多余 IO
+    logger.debug("Tavily 原始响应（%d 字符）：%s", len(response.text), response.text)
 
     return response.text
 
@@ -60,15 +64,20 @@ def search_by_serpapi(q) -> str:
     # https://serpapi.com/search-api
     results = serpapi.search(params)
 
-    pprint(results)
+    logger.debug("SerpApi 结果：%r", results.data)
 
     return json.dumps(results.data)
 
 
 if __name__ == '__main__':
+    # 自测入口：这里必须 basicConfig，否则 INFO/DEBUG 默认不输出，脚本会"什么都不打印"
+    logging.basicConfig(
+        level=getattr(logging, os.environ.get("LOG_LEVEL", "INFO").upper(), logging.INFO),
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
     q = 'Model Context Protocol'
 
     # results = search_by_serpapi(q)
     results = search_by_tavily(q)
 
-    pprint(results)
+    logger.info("自测结果：%s", results)

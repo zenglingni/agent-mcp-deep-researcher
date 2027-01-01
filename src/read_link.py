@@ -1,3 +1,9 @@
+import logging
+
+# 库模块只取 logger、不做 basicConfig：否则会篡夺宿主的日志配置
+logger = logging.getLogger(__name__)
+
+
 def read_link(url: str) -> str:
     """使用 urllib 读取 URL 内容并提取纯文本"""
     from html.parser import HTMLParser
@@ -29,7 +35,7 @@ def read_link(url: str) -> str:
                     self.text.append(stripped)
 
     try:
-        print(f"Reading URL content: {url}")
+        logger.info("读取 URL：%s", url)
         with urlopen(url) as response:
             content = response.read().decode('utf-8')
 
