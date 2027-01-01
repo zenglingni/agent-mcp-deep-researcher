@@ -1,3 +1,26 @@
+"""深度研究 UI：单页 Streamlit 应用，消费 `client_server` 的 `POST /research` 流式响应。
+
+职责：
+    - 会话内维护一份"报告列表"（`st.session_state.reports`），支持新建 / 切换 / 清空 / 下载；
+    - 把研究请求的流式正文**边收边渲染**，并把末尾元数据帧里的 sources 渲染成来源页签；
+    - 未配置认证（`AUTH_ISSUER`/`AUTH_APP_ID` 缺失）时整体降级为"无需登录"，
+      行为与改造前完全一致。
+
+本文件的三块内容（按从上到下的阅读顺序）：
+    1. `_CSS`：整页视觉样式，靠注入 `<style>` 实现。**不建 `.streamlit/config.toml`**，
+       避免影响仓库里其他 Streamlit 应用；选择器基于 `data-testid`，Streamlit 大版本
+       改名时样式会静默降级、但功能不受影响。
+    2. `UI_TEXT` / `DEPTH_LABELS` / `FORMAT_LABELS`：所有上屏文案与"显示值 → 提交值"映射。
+       界面上是中文，请求体里仍是英文枚举。
+    3. `main()`：页面骨架 —— 登录卡片 → 侧栏（新建/列表/设置/账号）→ 正文（空状态或当前报告）。
+
+错误展示纪律（变更 20270101-ui-error-dedup）：
+    任何失败路径**只显示一条固定中文文案**；异常原文、上游 `error` 字段、服务地址与端口
+    一律不上屏，排障信息只进 logger（仅记异常类型）与不展示的会话键 `last_server_error`。
+
+启动方式：`streamlit run src/streamlit_app.py`，默认端口 8501（见 `run_app.sh`）。
+"""
+
 # streamlit_app.py
 import datetime
 import logging
@@ -417,7 +440,18 @@ def query_research_api(topic, depth="medium", format="markdown"):
 
 
 def save_report(report, filename):
-    """Save the report to a file"""
+    """把报告正文写入本地文件并返回该文件名。
+
+    参数：
+        report: 报告正文（Markdown 或纯文本）。
+        filename: 目标路径；由调用方决定，本函数不做目录创建。
+
+    返回：
+        传入的 `filename`，便于链式调用。
+
+    注意：当前 `main()` 使用的是 `st.download_button`（在内存里发给浏览器下载），
+    **没有调用本函数**；保留它是为了本地调试时能把报告落盘。
+    """
     with open(filename, "w", encoding="utf-8") as f:
         f.write(report)
     return filename
@@ -499,6 +533,19 @@ def _render_login_panel():
 
 
 def main():
+    """渲染整个页面（Streamlit 每次交互都会从头重跑本函数）。
+
+    执行顺序即视觉顺序：
+        1. 页面配置与样式注入（必须最先调用 `set_page_config`）；
+        2. 初始化四个既有会话键，再补 `auth_*` 键（两者互不影响）；
+        3. 登录卡片（被拦截 / 侧栏点登录 / 401 过期都靠它承接）；
+        4. 侧栏：新建报告、报告列表、研究深度、输出格式、账号区；
+        5. 正文：无报告时是空状态与三个示例起点，有报告时是"表单 + 生成/清空 + 结果页签"；
+        6. 页脚免责提示。
+
+    重跑语义提醒：本函数内任何 `st.rerun()` 都会**中断当前执行**并从头再来，
+    因此 `st.rerun()` 之后不要再写需要在本次渲染生效的代码。
+    """
     # Set up the page
     st.set_page_config(
         page_title=UI_TEXT["page_title"],

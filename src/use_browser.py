@@ -1,3 +1,15 @@
+"""browser_use 一次性演示脚本（**不是服务，也不被任何入口 import**）。
+
+用途：手工跑一遍 browser-use 的最小闭环，确认本机浏览器驱动、模型端点与
+`browser_use/` 内嵌代码能协同工作。任务写死在 `main()` 里（"在 github.com 搜索 MCP"），
+不接收参数、不返回结构化结果，只把动作日志打到标准输出。
+
+为什么保留：排查"浏览器起不来"类问题时，本脚本是最小复现入口；
+`src/research_server.py` 的 `web_search`/`browse_url` 用它同一套 `Agent` 能力。
+
+覆盖率：`.coveragerc` 已豁免（无业务分支、无入口引用），见 `AGENTS.md §1` 豁免范围第 3 条。
+"""
+
 # 导入所有必需的库和模块
 import asyncio  # 异步I/O库，是运行 browser-use 和现代网络应用的基石
 import os  # 用于与操作系统交互，这里主要用来读取环境变量

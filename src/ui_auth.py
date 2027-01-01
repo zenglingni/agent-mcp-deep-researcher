@@ -98,6 +98,11 @@ def _issuer() -> str:
 
 
 def _app_id() -> str:
+    """应用标识（托管认证服务的 anon/public key）。
+
+    它不是用户密钥，会被放进 `apikey` 请求头随前端请求一起发出；
+    但仍从环境变量读取，不写死在代码里，便于按环境切换项目。
+    """
     return os.environ.get("AUTH_APP_ID", "").strip()
 
 
@@ -140,10 +145,19 @@ def mask_phone(phone: str) -> str:
 
 
 def valid_phone(phone: str) -> bool:
+    """是否为合法中国大陆手机号（11 位、1 开头、次位 3-9）。
+
+    只做**形状**校验，不查号段真实性；目的仅是拦住明显的误输入，
+    真实有效性由认证服务判断（发不出短信时返回对应错误文案）。
+    """
     return bool(_PHONE_PATTERN.match((phone or "").strip()))
 
 
 def valid_code(code: str) -> bool:
+    """是否为 6 位纯数字验证码。
+
+    与 `valid_phone` 同理，只做形状校验，避免把空值/误粘贴内容发给上游。
+    """
     return bool(_CODE_PATTERN.match((code or "").strip()))
 
 
@@ -314,7 +328,22 @@ def verify_code(phone: str, code: str) -> str | None:
 
 
 def start_session(phone: str, payload: dict) -> None:
-    """写入本地会话（方案 A：只存 `st.session_state`，刷新即退出）。"""
+    """写入本地会话（方案 A：只存 `st.session_state`，刷新即退出）。
+
+    参数：
+        phone: 用户输入的 11 位手机号。仅在上游响应**没有** `user.phone` 时作为兜底来源。
+        payload: `verify` 接口的响应体。按官方文档，成功时只含
+            `access_token / token_type / expires_in / refresh_token`，
+            **不含 `user` 对象**；真实链路下 `user` 可能为空 dict。
+
+    写入三块内容：
+        - `auth_user`：只放 id、脱敏手机号、昵称、登录方式（**不存明文手机号**）；
+        - `auth_token`：访问/刷新令牌 + 本地过期时刻（`expires_at`，由 TTL 换算）；
+        - 清空 `auth_error`、发码冷却计时与登录卡片开关。
+
+    注意：`expires_at` 用本机时钟计算，不做服务端校验；服务端提前吊销时
+    由 `/research` 返回 401 触发 `expire_session()` 兜底。
+    """
     ensure_state()
     user = payload.get("user") or {}
     st.session_state.auth_user = {
