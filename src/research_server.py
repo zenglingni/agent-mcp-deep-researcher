@@ -1,5 +1,6 @@
 # research_server.py
 import asyncio
+import importlib
 import json
 import os
 from datetime import datetime
@@ -7,17 +8,67 @@ from typing import Optional
 
 import arxiv
 import tiktoken
-from docling.document_converter import DocumentConverter
 from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from mcp.server.fastmcp import FastMCP
 from pydantic import BaseModel
 
-from browser_use import Agent
 from read_link import read_link
 from search_api import search_by_tavily
 from translate_api import translate_text
+
+
+# ---------------------------------------------------------------------------
+# 惰性导入（变更 20270101-lazy-import）
+#
+# 为什么改：docling 冷导入约 6.2s、browser_use 约 2.1s，改动前写在模块顶层，
+# 导致本进程启动要 8.5s 才 bind 端口，每个 import 本模块的测试也白付这笔钱。
+# 而两者只被两个函数用到：
+#     Agent            → web_search() / browse_url()
+#     DocumentConverter → get_article_content_str()
+# 故改为首次调用时才导入。
+#
+# 为什么函数体里不能直接写 `Agent(...)`：模块级 __getattr__ 只对
+# `research_server.Agent` 这种**属性访问**生效，对函数内的全局名字查找无效，
+# 直接写会抛 NameError。所以调用点统一通过 _lazy_attr() 取类。
+# ---------------------------------------------------------------------------
+_LAZY_IMPORTS: dict[str, tuple[str, str]] = {
+    "Agent": ("browser_use", "Agent"),
+    "DocumentConverter": ("docling.document_converter", "DocumentConverter"),
+}
+
+
+def _lazy_attr(name: str):
+    """按 `_LAZY_IMPORTS` 解析重依赖对象，解析结果写回模块全局（后续调用零导入开销）。
+
+    先查 globals() 的用意：测试用 `monkeypatch.setattr(research_server, "Agent", 替身)`
+    注入替身时，替身就是写在模块全局里的，这里必须优先命中它，否则替身会被真实类覆盖。
+    """
+    cached = globals().get(name)
+    if cached is not None:
+        return cached
+    try:
+        module_name, attr_name = _LAZY_IMPORTS[name]
+    except KeyError:
+        raise AttributeError(
+            f"research_server 模块没有属性 {name!r}；已登记的惰性属性：{sorted(_LAZY_IMPORTS)}"
+        ) from None
+    resolved = getattr(importlib.import_module(module_name), attr_name)
+    globals()[name] = resolved
+    return resolved
+
+
+def __getattr__(name: str):
+    """PEP 562 模块级属性钩子：让 `research_server.Agent` 这类访问方式继续可用。
+
+    保留这一层是为了不破坏既有测试的注入方式（patch 目标仍是模块属性名），
+    也让 `from research_server import Agent` 这种写法在需要时依然成立。
+    """
+    if name in _LAZY_IMPORTS:
+        return _lazy_attr(name)
+    raise AttributeError(f"research_server 模块没有属性 {name!r}")
+
 
 # Initialize MCP server
 # host 默认 127.0.0.1 以保持本机行为不变；容器内需监听 0.0.0.0，否则其他容器
@@ -70,7 +121,8 @@ async def web_search(query: str, num_results: int = 5) -> str:
     """
     print(f"Using `web_search` tool Searching for '{query}'...")
 
-    agent = Agent(
+    # 惰性取类：只有真正走浏览器检索这条兜底路径时，才付 browser_use 的导入代价
+    agent = _lazy_attr("Agent")(
         task=(
             f"Search for information about '{query}'. Find {num_results} high-quality sources. "
             "For each source, extract the title, URL, and relevant content. "
@@ -136,7 +188,7 @@ async def browse_url(url: str) -> str:
 
     print(f"Using `browse_url` tool Browsing URL: {url}")
 
-    agent = Agent(
+    agent = _lazy_attr("Agent")(
         task=f"Visit the URL '{url}'. Extract all relevant content including title, main text, and any important data. Format the content in a readable way.",
         llm=llm,
         # browser_session=browser_session,
@@ -201,7 +253,8 @@ async def get_articles(query: str, max_results: int) -> str:
 
 
 def get_article_content_str(article_url: str):
-    converter = DocumentConverter()
+    # 惰性取类：PDF OCR 是本服务最重的依赖（docling 连带 torch），只有这一条路径需要
+    converter = _lazy_attr("DocumentConverter")()
     result = converter.convert(article_url)
     research = result.document.export_to_markdown()
     return research
