@@ -1,11 +1,15 @@
 # streamlit_app.py
 import datetime
+import logging
 import os
 
 import requests
 import streamlit as st
 import json
 from dotenv import load_dotenv
+
+# 本模块日志器。Streamlit 会把脚本当 __main__ 执行，故 basicConfig 放在文件末尾的入口块里
+logger = logging.getLogger(__name__)
 
 # Load environment variables
 load_dotenv()
@@ -32,7 +36,8 @@ def query_research_api(topic, depth="medium", format="markdown"):
         return None
     except Exception as e:
         st.error(f"An unexpected error occurred: {e}")
-        print(e)
+        # 只记异常类型：异常文本可能含接口地址等信息，默认级别不落盘
+        logger.warning("查询研究接口时发生异常：%s", type(e).__name__)
         return None
 
 
@@ -247,4 +252,9 @@ def main():
 
 
 if __name__ == "__main__":
+    # Streamlit 以 __main__ 方式执行本脚本，这里是唯一的入口配置点
+    logging.basicConfig(
+        level=getattr(logging, os.environ.get("LOG_LEVEL", "INFO").upper(), logging.INFO),
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
     main()
