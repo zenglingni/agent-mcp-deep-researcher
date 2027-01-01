@@ -761,7 +761,11 @@ def test_streamlit_should_render_report_and_sources(repo_root, monkeypatch) -> N
 
 
 def test_streamlit_should_surface_server_error(repo_root, monkeypatch) -> None:
-    """C-12（20261231 缺陷回归）：服务端 error JSON 必须透出为 st.error，不能被当成 sources。"""
+    """C-12（20261231 缺陷回归）：服务端 error JSON 必须透出为 st.error，不能被当成 sources。
+
+    20270101-ui-error-dedup 修正断言：错误**仍必须透出**（旧缺陷是把它吞成空响应），
+    但不再显示上游原文，改为固定文案；原文只进 `last_server_error` 供排障。
+    """
     import requests
     import streamlit_app
 
@@ -774,7 +778,9 @@ def test_streamlit_should_surface_server_error(repo_root, monkeypatch) -> None:
     at.button(key="FormSubmitter:research_form-生成报告").click().run()
 
     assert not at.exception
-    assert any("模型额度已用尽" in item.value for item in at.error)
+    assert [item.value for item in at.error] == ["研究服务返回错误，请稍后重试。"]
+    assert "模型额度已用尽" not in _page_text(at)
+    assert at.session_state["last_server_error"] == "模型额度已用尽"
 
 
 def test_streamlit_should_flag_empty_response(repo_root, monkeypatch) -> None:
@@ -810,9 +816,12 @@ def test_streamlit_should_report_api_connection_failure(repo_root, monkeypatch) 
 
     assert not at.exception
     messages = [item.value for item in at.error]
-    # 中文化后两处文案合并为同一句式，需分别匹配（请求层 / 最终态）
-    assert any("无法连接研究服务：" in msg for msg in messages)
-    assert any("无法连接研究服务，请确认服务已启动。" in msg for msg in messages)
+    # 20270101-ui-error-dedup 修正：同一错误只允许一条提示。
+    # 旧行为是「请求层报一次 + 调用方再报一次」，页面上出现两条，且第一条带异常原文。
+    assert messages == ["无法连接研究服务，请确认服务已启动。"]
+    text = _page_text(at)
+    for mark in ("ConnectionError", "connection refused", "port=", "host=", "localhost"):
+        assert mark not in text, f"页面上出现了内部信息：{mark}"
 
 
 def test_streamlit_clear_button_should_reset_report(repo_root, monkeypatch) -> None:
@@ -1735,3 +1744,67 @@ def test_streamlit_should_fallback_on_unlisted_4xx_status(repo_root, monkeypatch
     assert at.session_state["auth_user"] is None
     assert any("该手机号暂时无法登录，请联系管理员" in item.value for item in at.error)
     assert at.session_state["auth_last_error_code"] == ""
+
+
+# ============================================================================
+# D3 段：错误提示去重与脱敏（变更 20270101-ui-error-dedup）
+#
+# 背景（2027-01-01 用户截图）：一次连接失败在页面上出现三条相同含义的提示，
+# 且第一条把 `HTTPConnectionPool(host='localhost', port=8089)` 原样透给终端用户。
+# 这一段锁定：单条提示 + 上游原文/内部地址不上屏 + 原文只进会话供排障。
+# ============================================================================
+
+_RAW_ERROR_MARKS = ("HTTPConnectionPool", "port=", "host=", "localhost", "8089", "Traceback")
+
+
+class _BoomStream:
+    """替身流式响应：迭代时抛连接异常，用于覆盖「读取报告中断」分支。"""
+
+    def raise_for_status(self) -> None:
+        return None
+
+    def iter_lines(self):
+        import requests
+
+        raise requests.exceptions.ConnectionError("boom localhost:8089")
+
+
+def test_streamlit_should_hide_upstream_error_field(repo_root, monkeypatch) -> None:
+    """C-55：服务端用 `error` 字段回传真实报错时，页面只显示固定文案，原文进会话。"""
+    import requests
+    import streamlit_app
+
+    raw = "HTTPConnectionPool(host='localhost', port=8089): Max retries exceeded"
+    monkeypatch.setattr(requests, "post", lambda *a, **k: _StreamResponse([f'{{"error": "{raw}", "sources": []}}']))
+    monkeypatch.setattr(streamlit_app.st, "rerun", lambda: None)
+
+    at = _new_report_app(repo_root)
+    at.text_input[0].set_value("MCP 是什么")
+    at.button(key="FormSubmitter:research_form-生成报告").click().run()
+
+    assert not at.exception
+    assert [item.value for item in at.error] == ["研究服务返回错误，请稍后重试。"]
+    text = _page_text(at)
+    for mark in _RAW_ERROR_MARKS:
+        assert mark not in text, f"页面上出现了内部信息：{mark}"
+    # 原文只保留在会话里供排障，不展示、不落盘
+    assert at.session_state["last_server_error"] == raw
+
+
+def test_streamlit_should_hide_stream_exception_text(repo_root, monkeypatch) -> None:
+    """C-56：读取报告流时抛异常，页面只给固定中文提示，异常原文不上屏。"""
+    import requests
+    import streamlit_app
+
+    monkeypatch.setattr(requests, "post", lambda *a, **k: _BoomStream())
+    monkeypatch.setattr(streamlit_app.st, "rerun", lambda: None)
+
+    at = _new_report_app(repo_root)
+    at.text_input[0].set_value("MCP 是什么")
+    at.button(key="FormSubmitter:research_form-生成报告").click().run()
+
+    assert not at.exception
+    assert [item.value for item in at.error] == ["读取报告时连接中断，请重试。"]
+    text = _page_text(at)
+    for mark in _RAW_ERROR_MARKS + ("boom", "ConnectionError"):
+        assert mark not in text, f"页面上出现了内部信息：{mark}"
