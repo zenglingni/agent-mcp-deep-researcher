@@ -33,6 +33,9 @@ _STATE_DEFAULTS = {
     "auth_error": None,
     "auth_panel_open": False,
     "auth_code_sent_at": 0.0,
+    # 最近一次认证请求的 `error_code`（变更 20270101-auth-error-mapping，Q-3 裁决）：
+    # 只用于排障与用例断言，**不得**被任何 UI 元素读取，也不写日志。
+    "auth_last_error_code": "",
 }
 
 _PHONE_PATTERN = re.compile(r"^1[3-9]\d{9}$")
@@ -58,6 +61,34 @@ ERROR_TEXT = {
     "network": "网络异常，请检查连接后重试",
     "unavailable": "登录服务暂时不可用，请稍后重试",
     "expired": "登录已过期，请重新登录",
+    # 20270101-auth-error-mapping 新增：按上游 `error_code` 细分出的三类文案。
+    # 措辞按 Q-2「保守口径」定稿：不披露短信通道、供应商、域名等内部信息。
+    "sms_unavailable": "验证码发送失败，请联系管理员",
+    "account_blocked": "该手机号无法登录，请联系管理员",
+    "phone_malformed": "手机号格式不正确，请检查后重试",
+}
+
+# 上游 `error_code` → 文案键（变更 20270101-auth-error-mapping）。
+# 只做静态查表：未收录的码一律回落到状态码逻辑，保证上游新增错误码时行为退化为现状。
+_VERIFY_ERROR_CODES = {
+    "otp_expired": "code_wrong",
+    "signup_disabled": "account_blocked",
+    "user_not_found": "account_blocked",
+    "phone_not_confirmed": "account_blocked",
+    "validation_failed": "phone_malformed",
+    "invalid_phone": "phone_malformed",
+    "over_request_rate_limit": "too_frequent",
+    "over_sms_send_rate_limit": "too_frequent",
+}
+
+_OTP_ERROR_CODES = {
+    "sms_send_failed": "sms_unavailable",
+    "phone_provider_disabled": "sms_unavailable",
+    "sms_provider_disabled": "sms_unavailable",
+    "validation_failed": "phone_malformed",
+    "invalid_phone": "phone_malformed",
+    "over_request_rate_limit": "too_frequent",
+    "over_sms_send_rate_limit": "too_frequent",
 }
 
 
@@ -185,6 +216,59 @@ def code_cooldown_remaining() -> int:
     return max(0, remaining)
 
 
+def _response_error_code(response) -> str:
+    """取响应体里的 `error_code`；无 body / 非 JSON / 非 dict / 非字符串一律回空串。
+
+    只读这一个字段：上游 `msg` 含供应商原文与项目信息，读它就有透出风险（design §4.3）。
+    """
+    try:
+        payload = response.json()
+    except ValueError:
+        return ""
+    code = payload.get("error_code") if isinstance(payload, dict) else None
+    return code if isinstance(code, str) else ""
+
+
+def _map_otp_error(status_code: int, error_code: str) -> str:
+    """发码失败 → 中文文案；成功（`status_code < 400`）返回空串。
+
+    错误码优先、状态码兜底：未收录的码不会抛错，最坏退化为改造前的文案。
+    """
+    if status_code < 400:
+        return ""
+    if error_code in _OTP_ERROR_CODES:
+        return ERROR_TEXT[_OTP_ERROR_CODES[error_code]]
+    if status_code == 429:
+        return ERROR_TEXT["too_frequent"]
+    return ERROR_TEXT["unavailable"]
+
+
+def _map_verify_error(status_code: int, error_code: str) -> str:
+    """校验失败 → 中文文案；成功返回空串。
+
+    注意 429 的两种走法（design §4.1）：带限流错误码走「操作过于频繁」，
+    不带错误码仍走改造前的「该手机号暂时无法登录」，保证既有行为不倒退。
+    """
+    if status_code < 400:
+        return ""
+    if error_code in _VERIFY_ERROR_CODES:
+        return ERROR_TEXT[_VERIFY_ERROR_CODES[error_code]]
+    if status_code == 429:
+        return ERROR_TEXT["blocked"]
+    if status_code >= 500:
+        return ERROR_TEXT["unavailable"]
+    if status_code in (400, 401, 403, 422):
+        return ERROR_TEXT["code_wrong"]
+    return ERROR_TEXT["blocked"]
+
+
+def _record_error_code(response) -> str:
+    """把本次请求的 `error_code` 记进会话并返回，供文案映射与排障复用。"""
+    code = _response_error_code(response)
+    st.session_state.auth_last_error_code = code
+    return code
+
+
 def _auth_post(path: str, payload: dict):
     """统一认证请求：`apikey` 头承载应用中标识（非密钥），超时受控。"""
     headers = {"apikey": _app_id(), "Content-Type": "application/json"}
@@ -205,11 +289,7 @@ def send_code(phone: str) -> str | None:
         response = _auth_post("/auth/v1/otp", {"phone": to_e164(phone)})
     except requests.exceptions.RequestException:
         return ERROR_TEXT["network"]
-    if response.status_code == 429:
-        return ERROR_TEXT["too_frequent"]
-    if response.status_code >= 400:
-        return ERROR_TEXT["unavailable"]
-    return None
+    return _map_otp_error(response.status_code, _record_error_code(response)) or None
 
 
 def verify_code(phone: str, code: str) -> str | None:
@@ -222,12 +302,9 @@ def verify_code(phone: str, code: str) -> str | None:
         response = _auth_post("/auth/v1/verify", {"phone": to_e164(phone), "token": code, "type": "sms"})
     except requests.exceptions.RequestException:
         return ERROR_TEXT["network"]
-    if response.status_code in (400, 401, 403, 422):
-        return ERROR_TEXT["code_wrong"]
-    if response.status_code >= 500:
-        return ERROR_TEXT["unavailable"]
-    if response.status_code >= 400:
-        return ERROR_TEXT["blocked"]
+    error = _map_verify_error(response.status_code, _record_error_code(response))
+    if error:
+        return error
     try:
         payload = response.json()
     except ValueError:
