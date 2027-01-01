@@ -1,4 +1,5 @@
 # client_server.py
+import logging
 import os
 import re
 from datetime import datetime
@@ -14,6 +15,9 @@ from langgraph.prebuilt import create_react_agent
 from pydantic import BaseModel, SecretStr
 
 from graph import make_graph
+
+# 本模块日志器。库模块只取 logger、不做 basicConfig —— 否则会篡夺宿主的日志配置
+logger = logging.getLogger(__name__)
 
 # Load environment variables
 load_dotenv()
@@ -137,7 +141,7 @@ async def research(request: ResearchRequest):
 
             # Get tools from MCP servers
             tools = await mcp_client.get_tools()
-            print(tools)
+            logger.debug("MCP 工具清单：%r", tools)
 
             # Create a ReAct agent with the tools
             agent = create_react_agent(model, tools)
@@ -176,7 +180,8 @@ async def research(request: ResearchRequest):
             - Do not exceed 4 tool calls in total.
             - Stop gathering as soon as you have enough material, then write the report.
             """
-            print(f"research prompt:{research_prompt_text}")
+            # 提示词与抓取正文只进 DEBUG：默认级别下不落盘（含用户研究主题与检索原文）
+            logger.debug("研究阶段提示词（%d 字符）：%s", len(research_prompt_text), research_prompt_text)
 
             # 先输出换行占位：agent 收集资料可能耗时数分钟，首字节立即返回可避免客户端/代理判定为空响应
             yield "\n"
@@ -185,7 +190,7 @@ async def research(request: ResearchRequest):
             # 调用预算由提示词约束（最多 1 次 web_search、总调用 ≤3），此处 recursion_limit 保持 10，
             # 过小（如 6）会触发 GraphRecursionError 导致整次请求失败
             agent_response_data = await agent.ainvoke({"messages": research_prompt_text}, {"recursion_limit": 10})
-            print(f"Agent response for information gathering: {agent_response_data}")
+            logger.debug("研究阶段 agent 响应：%r", agent_response_data)
 
             # Extract gathered information
             # MCP 工具返回的 content 可能是 str，也可能是内容块列表（如 [{"type": "text", "text": "..."}]），
@@ -197,7 +202,7 @@ async def research(request: ResearchRequest):
             )
             if not gathered_information_text:
                 gathered_information_text = "No information was gathered by the agent."
-            print(f"Gathered information: {gathered_information_text}")
+            logger.debug("抓取到的资料（%d 字符）：%s", len(gathered_information_text), gathered_information_text)
 
             # Prepare report generation prompt
             report_generation_prompt_text = f"""
@@ -219,7 +224,7 @@ async def research(request: ResearchRequest):
 
             The output should be ONLY the report content in the specified format.
             """
-            print(f"Report generation prompt: {report_generation_prompt_text}")
+            logger.debug("报告生成提示词（%d 字符）：%s", len(report_generation_prompt_text), report_generation_prompt_text)
 
             full_report_content = ""
             # Stream the report generation from LLM
@@ -260,7 +265,10 @@ async def research(request: ResearchRequest):
             yield f"\nENDOFTEXTSTREAM\n{json.dumps(final_metadata)}"
 
         except Exception as e:
-            print(f"Error during streaming: {e}")
+            # 上游异常文本可能含密钥片段或内网地址（AGENTS.md §8-7），
+            # 默认级别只记异常类型，完整堆栈留给 DEBUG 排查
+            logger.error("流式生成失败：%s", type(e).__name__)
+            logger.debug("流式生成失败详情", exc_info=True)
             # Yield an error message if something goes wrong during the stream
             error_message = json.dumps({"error": str(e), "sources": []})
             yield error_message
@@ -272,4 +280,9 @@ async def research(request: ResearchRequest):
 
 
 if __name__ == "__main__":
+    # 只在进程入口配置日志：库模块内 basicConfig 会篡夺宿主的日志配置
+    logging.basicConfig(
+        level=getattr(logging, os.environ.get("LOG_LEVEL", "INFO").upper(), logging.INFO),
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
     uvicorn.run(app, host="0.0.0.0", port=8080)
