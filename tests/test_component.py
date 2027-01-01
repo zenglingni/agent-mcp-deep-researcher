@@ -964,6 +964,8 @@ class _AuthStub:
         self.otp_exception: Exception | None = None
         self.verify_exception: Exception | None = None
         self.verify_json_error = False
+        # 发码失败的真实回包形状由用例注入（变更 20270101-auth-error-mapping）
+        self.otp_payload: dict = {"message_id": "msg-1"}
         self.verify_payload: dict = {
             "access_token": "fake-access-token",
             "refresh_token": "fake-refresh-token",
@@ -976,7 +978,7 @@ class _AuthStub:
         if url.endswith("/auth/v1/otp"):
             if self.otp_exception is not None:
                 raise self.otp_exception
-            return _JsonResponse(self.otp_status, {"message_id": "msg-1"})
+            return _JsonResponse(self.otp_status, self.otp_payload)
         if url.endswith("/auth/v1/verify"):
             if self.verify_exception is not None:
                 raise self.verify_exception
@@ -1526,3 +1528,210 @@ def test_streamlit_should_mask_e164_phone_from_provider(repo_root, monkeypatch) 
     rendered = "\n".join(item.value for item in at.caption)
     assert "185****2091" in rendered
     assert "18588272091" not in rendered
+
+
+# ============================================================================
+# D2 段：登录错误回包细分映射（变更 20270101-auth-error-mapping）
+#
+# 背景（2027-01-01 真实 Supabase 实测）：
+#   - `verify` 对「号码缺 +86」与「验证码错」**都**回 403 `otp_expired`；
+#   - `otp` 对「无可用短信通道」回 422 `sms_send_failed`（`msg` 内含供应商原文）。
+# 旧实现把除 429/5xx 外的一切 4xx 折叠成「验证码错误或已过期」，排障无法区分。
+#
+# 这一段锁定三件事：
+#   1) 按响应体 `error_code` 细分文案（三类新增，未知码回落现状）；
+#   2) 上游 `msg` / 供应商名 / 项目域名**不得**出现在页面任何可见文本里；
+#   3) 最近一次错误码只进会话（`auth_last_error_code`），不展示。
+# ============================================================================
+
+# 上游原文特征词：页面可见文本里出现任何一个都算泄漏
+_UPSTREAM_LEAK_MARKS = (
+    "twilio",
+    "20003",
+    "Error sending",
+    "invalid username",
+    "supabase.co",
+    "Token has expired",
+    "otp_expired",
+    "sms_send_failed",
+)
+
+
+def _page_text(at) -> str:
+    """拼接页面可见文本，用于「不得透出上游原文」的反向断言。"""
+    parts: list[str] = []
+    for attr in ("error", "warning", "info", "success", "markdown", "caption"):
+        parts.extend(getattr(item, "value", "") or "" for item in getattr(at, attr, ()))
+    return "\n".join(parts)
+
+
+def test_streamlit_should_explain_sms_channel_failure(repo_root, monkeypatch) -> None:
+    """C-45：发码通道不可用（422 `sms_send_failed`）不能显示成「服务不可用」。
+
+    真实回包 `msg` 含 Twilio 账号错误，既不能用来判断文案，更不能透到页面。
+    """
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    stub.otp_status = 422
+    stub.otp_payload = {
+        "code": 422,
+        "error_code": "sms_send_failed",
+        "msg": (
+            "Error sending confirmation OTP to provider: Authentication Error - invalid username "
+            "More information: https://www.twilio.com/docs/errors/20003"
+        ),
+    }
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.button(key="login_btn").click().run()
+    at.text_input(key="auth_phone").set_value(_AUTH_PHONE)
+    at.button(key="auth_send_btn").click().run()
+
+    assert not at.exception
+    assert any("验证码发送失败，请联系管理员" in item.value for item in at.error)
+    leaked = [mark for mark in _UPSTREAM_LEAK_MARKS if mark in _page_text(at)]
+    assert leaked == [], f"页面透出了上游原文：{leaked}"
+    assert at.session_state["auth_last_error_code"] == "sms_send_failed"
+    # 发码失败不得进入 60 秒倒计时，否则用户被锁住 1 分钟
+    assert at.session_state["auth_code_sent_at"] == 0
+
+
+def test_streamlit_should_explain_disabled_account(repo_root, monkeypatch) -> None:
+    """C-46：`verify` 回账号类错误码（`signup_disabled`）时提示号码不可登录。"""
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    stub.verify_status = 403
+    stub.verify_payload = {"code": 403, "error_code": "signup_disabled", "msg": "Signups not allowed for this instance"}
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.button(key="login_btn").click().run()
+    _login(at)
+
+    assert not at.exception
+    assert at.session_state["auth_user"] is None
+    assert any("该手机号无法登录，请联系管理员" in item.value for item in at.error)
+    assert at.session_state["auth_last_error_code"] == "signup_disabled"
+
+
+def test_streamlit_should_explain_malformed_phone_from_provider(repo_root, monkeypatch) -> None:
+    """C-47：`verify` 回格式类错误码（`validation_failed`）时提示检查号码格式。"""
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    stub.verify_status = 422
+    stub.verify_payload = {"code": 422, "error_code": "validation_failed", "msg": "Unable to validate phone"}
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.button(key="login_btn").click().run()
+    _login(at)
+
+    assert not at.exception
+    assert at.session_state["auth_user"] is None
+    assert any("手机号格式不正确，请检查后重试" in item.value for item in at.error)
+    assert at.session_state["auth_last_error_code"] == "validation_failed"
+
+
+def test_streamlit_should_map_verify_rate_limit_by_error_code(repo_root, monkeypatch) -> None:
+    """C-48：`verify` 429 且带限流错误码时按「操作过于频繁」提示。
+
+    与 C-41（429 但无 `error_code`）区分：无错误码时仍走既有兜底文案，
+    证明细分是「错误码优先、状态码兜底」，不破坏既有行为。
+    """
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    stub.verify_status = 429
+    stub.verify_payload = {"code": 429, "error_code": "over_sms_send_rate_limit", "msg": "Too many requests"}
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.button(key="login_btn").click().run()
+    _login(at)
+
+    assert not at.exception
+    assert at.session_state["auth_user"] is None
+    assert any("操作过于频繁，请 1 分钟后再试" in item.value for item in at.error)
+    assert at.session_state["auth_last_error_code"] == "over_sms_send_rate_limit"
+
+
+def test_streamlit_should_fallback_on_unknown_error_code(repo_root, monkeypatch) -> None:
+    """C-49：未识别的错误码必须回落到现状文案，不得崩溃、不得空白。
+
+    Supabase 改版新增错误码是必然事件；最坏结果只能是「退化为现状」。
+    """
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    stub.verify_status = 400
+    stub.verify_payload = {"code": 400, "error_code": "brand_new_code_from_upstream", "msg": "something new"}
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.button(key="login_btn").click().run()
+    _login(at)
+
+    assert not at.exception
+    assert at.session_state["auth_user"] is None
+    assert any("验证码错误或已过期，请重新获取" in item.value for item in at.error)
+    assert at.session_state["auth_last_error_code"] == "brand_new_code_from_upstream"
+
+
+def test_streamlit_should_not_leak_upstream_message_on_expired_otp(repo_root, monkeypatch) -> None:
+    """C-50（安全）：`otp_expired` 链路页面只出现固定中文文案，错误码仅进会话。"""
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    stub.verify_status = 403
+    stub.verify_payload = {
+        "code": 403,
+        "error_code": "otp_expired",
+        "msg": "Token has expired or is invalid (project https://example.supabase.co)",
+    }
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.button(key="login_btn").click().run()
+    _login(at)
+
+    assert not at.exception
+    assert at.session_state["auth_user"] is None
+    assert any("验证码错误或已过期，请重新获取" in item.value for item in at.error)
+    leaked = [mark for mark in _UPSTREAM_LEAK_MARKS if mark in _page_text(at)]
+    assert leaked == [], f"页面透出了上游原文：{leaked}"
+    # Q-3 裁决：错误码可留在会话里供排障，但不得展示
+    assert at.session_state["auth_last_error_code"] == "otp_expired"
+
+
+def test_streamlit_should_fallback_on_unlisted_4xx_status(repo_root, monkeypatch) -> None:
+    """C-54：既非 429/5xx、也不在上述集合内的 4xx（如 418）走「暂时无法登录」兜底。
+
+    这条覆盖 `_map_verify_error()` 的最后一条分支，防止新增映射时把兜底路径写死成
+    「验证码错误」，那会把"服务方风控/网关异常"误导成"用户输错码"。
+    """
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    stub.verify_status = 418
+    stub.verify_payload = {"message": "teapot"}
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.button(key="login_btn").click().run()
+    _login(at)
+
+    assert not at.exception
+    assert at.session_state["auth_user"] is None
+    assert any("该手机号暂时无法登录，请联系管理员" in item.value for item in at.error)
+    assert at.session_state["auth_last_error_code"] == ""
