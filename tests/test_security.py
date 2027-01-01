@@ -5,8 +5,10 @@
 pip-audit 门禁用例（S-01）为迁移内容，断言逐字未改。
 """
 
+import asyncio
 import importlib.util
 import json
+import logging
 import os
 import re
 from pathlib import Path
@@ -260,3 +262,144 @@ def test_coverage_gate_main_exit_codes(tmp_path, capsys):
     assert cov_gate.main(["gate", str(invalid)]) == 2
 
     assert cov_gate.main(["gate", str(tmp_path / "missing.json")]) == 2
+
+
+# ============================================================================
+# S-08 日志泄露面（变更 20270101-logging）
+#
+# 缺陷：各服务用 print 把完整提示词、完整工具输出、Tavily 原始响应打到 stdout。
+#       这些内容会经容器日志/日志采集长期落盘，等于把"用户研究主题 + 全部检索原文"
+#       持久化；同时每次请求都要做一次全量字符串拼接与 IO。
+#
+# 判据分三层，缺一不可：
+#   ① 默认级别下，完整正文不得出现在 stdout/stderr
+#   ② DEBUG 级别下仍能看到这些内容 —— 证明是"降级"而非"删掉可观测性"
+#   ③ 异常信息不得整段落日志（上游报错可能含密钥片段，见 S-05 风险登记）
+# ============================================================================
+
+# 用一个不可能自然出现的标记串判断"正文是否被输出"
+CONTENT_MARKER = "机密正文标记-7f3a9c"
+
+
+def _agent_returning(text: str):
+    """最小替身 browser_use.Agent：run() 返回带 final_result() 的历史对象。"""
+
+    class _History:
+        def final_result(self) -> str:
+            return text
+
+    class _FakeAgent:
+        def __init__(self, **_kwargs) -> None:
+            pass
+
+        async def run(self, max_steps: int = 0):
+            return _History()
+
+    return _FakeAgent
+
+
+def test_web_search_should_not_write_payload_to_stdout(monkeypatch, capsys) -> None:
+    """S-08a：`web_search` 的检索正文必须只回给 MCP 调用方，不得写 stdout/stderr。"""
+    import research_server
+
+    payload = f'[{{"title": "T", "url": "https://example.com/a", "content": "{CONTENT_MARKER}"}}]'
+    monkeypatch.setattr(research_server, "Agent", _agent_returning(payload), raising=False)
+
+    out = asyncio.run(research_server.web_search("MCP"))
+    captured = capsys.readouterr()
+
+    assert CONTENT_MARKER in out, "检索正文仍必须返回给调用方"
+    assert CONTENT_MARKER not in captured.out, "检索正文被 print 到了 stdout"
+    assert CONTENT_MARKER not in captured.err, "检索正文被写到了 stderr"
+
+
+def test_research_endpoint_should_not_print_prompts(monkeypatch, capsys) -> None:
+    """S-08b：`/research` 不得把研究提示词与抓取正文打到 stdout/stderr。"""
+    from _fakes import _Agent, _Msg, _post
+
+    _post(
+        monkeypatch,
+        _Agent([_Msg(f"https://example.com/a {CONTENT_MARKER}", "tool")]),
+        payload={"topic": CONTENT_MARKER, "depth": "shallow", "format": "markdown"},
+    )
+    captured = capsys.readouterr()
+
+    assert CONTENT_MARKER not in captured.out, "提示词/抓取正文被 print 到了 stdout"
+    assert CONTENT_MARKER not in captured.err, "提示词/抓取正文被写到了 stderr"
+
+
+def test_tavily_should_not_print_raw_response(monkeypatch, capsys) -> None:
+    """S-08c：Tavily 原始响应（含全部检索正文）不得打到 stdout。"""
+    import search_api
+
+    class _Resp:
+        text = f'{{"results": ["{CONTENT_MARKER}"]}}'
+
+    monkeypatch.setattr("requests.request", lambda *_a, **_k: _Resp())
+
+    out = search_api.search_by_tavily("MCP")
+    captured = capsys.readouterr()
+
+    assert CONTENT_MARKER in out, "响应正文仍必须返回给调用方"
+    assert CONTENT_MARKER not in captured.out, "Tavily 原始响应被 print 到了 stdout"
+
+
+def test_debug_level_should_still_expose_payload(monkeypatch, caplog) -> None:
+    """S-08d：降到 DEBUG 后必须仍能看到正文——否则等于把排查能力删掉了。"""
+    import research_server
+
+    payload = f'[{{"title": "T", "url": "https://example.com/a", "content": "{CONTENT_MARKER}"}}]'
+    monkeypatch.setattr(research_server, "Agent", _agent_returning(payload), raising=False)
+
+    with caplog.at_level(logging.DEBUG, logger="research_server"):
+        asyncio.run(research_server.web_search("MCP"))
+
+    assert any(CONTENT_MARKER in record.getMessage() for record in caplog.records), (
+        "DEBUG 级别下也拿不到检索正文，可观测性被删掉了"
+    )
+
+
+def test_info_level_should_log_progress_without_payload(monkeypatch, caplog, capsys) -> None:
+    """S-08e：默认 INFO 级别应保留"调用了哪个工具"这类进度信息，但不含正文。"""
+    import research_server
+
+    payload = f'[{{"title": "T", "url": "https://example.com/a", "content": "{CONTENT_MARKER}"}}]'
+    monkeypatch.setattr(research_server, "Agent", _agent_returning(payload), raising=False)
+
+    with caplog.at_level(logging.INFO, logger="research_server"):
+        asyncio.run(research_server.web_search("MCP"))
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert any("web_search" in message for message in messages), "INFO 级别丢失了工具调用进度"
+    assert not any(CONTENT_MARKER in message for message in messages), "INFO 级别泄露了检索正文"
+    capsys.readouterr()
+
+
+# 变更 20270101-logging 范围内统一改造的 6 个生产模块
+LOGGED_MODULES = (
+    "research_server.py",
+    "client_server.py",
+    "read_link.py",
+    "search_api.py",
+    "translate_api.py",
+    "streamlit_app.py",
+)
+
+
+def test_production_modules_should_not_use_print(repo_root) -> None:
+    """S-08f：生产链路 5 个模块不得再出现 print/pprint —— 只有走 logging 才能按级别控制。
+
+    范围说明：`graph.py` 是未被 `/research` 调用的死代码（本变更明确列为范围外），
+    其 print 不在运行链路上，故不纳入本断言；该文件如需治理应独立立项。
+    """
+    offenders = []
+    for name in LOGGED_MODULES:
+        content = (repo_root / "src" / name).read_text(encoding="utf-8")
+        for lineno, line in enumerate(content.splitlines(), 1):
+            stripped = line.strip()
+            if stripped.startswith("#"):
+                continue
+            if "print(" in stripped or "pprint(" in stripped:
+                offenders.append(f"{name}:{lineno}: {stripped}")
+
+    assert not offenders, "生产模块仍在使用 print/pprint:\n" + "\n".join(offenders)
