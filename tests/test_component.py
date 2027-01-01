@@ -909,3 +909,620 @@ def test_streamlit_should_strip_stream_marker_from_report_body(repo_root, monkey
     # 分界符不得进入渲染输出，也不得进入会话里的正文（导出文件取的就是它）
     assert _MARKER not in rendered
     assert _MARKER not in at.session_state["reports"][1]["content"]
+
+
+# ============================================================================
+# D 段：手机号登录接入（变更 20270101-ui-zh-cn-auth）
+#
+# 决策前提（technical-proposal.md §12）：
+#   - C-01 认证服务 = Supabase Auth（手机 OTP）；C-02 不新增 cookie 组件依赖
+#     → 凭证只存 `st.session_state`，刷新即退出登录（方案 A）；
+#   - 微信通道后置，本期不实现（C-09），故本段不含扫码用例。
+#
+# 这一段回答「登录是否真的挡住了生成入口、凭证与会话状态是否被正确维护」：
+#   未登录点生成不得发出 /research；登录成功要回到表单并保留主题；
+#   退出只清 `auth_*`；401 要提示过期并重新弹登录卡片；未配置认证时行为与现状一致。
+# ============================================================================
+
+_AUTH_ENV = {"AUTH_ISSUER": "https://auth.example.test", "AUTH_APP_ID": "test-app-id"}
+_AUTH_PHONE = "13800000000"
+_AUTH_REPORT_LINES = [
+    "# 报告标题",
+    '{"report_complete": true, "sources": [{"url": "https://example.com/a"}]}',
+]
+
+
+class _JsonResponse:
+    """替身 requests 响应：认证接口是非流式 JSON。"""
+
+    def __init__(self, status_code: int, payload: dict, json_error: bool = False) -> None:
+        self.status_code = status_code
+        self._payload = payload
+        self._json_error = json_error
+
+    def json(self) -> dict:
+        if self._json_error:
+            raise ValueError("Expecting value: line 1 column 1 (char 0)")
+        return self._payload
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            import requests
+
+            raise requests.HTTPError(f"{self.status_code}")
+
+
+class _AuthStub:
+    """按 URL 路由的替身 HTTP 端点：Supabase Auth 两条 + `/research` 一条。"""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self.payloads: list[tuple[str, dict]] = []
+        self.otp_status = 200
+        self.verify_status = 200
+        self.research_status = 200
+        self.otp_exception: Exception | None = None
+        self.verify_exception: Exception | None = None
+        self.verify_json_error = False
+        self.verify_payload: dict = {
+            "access_token": "fake-access-token",
+            "refresh_token": "fake-refresh-token",
+            "user": {"id": "user-1", "phone": _AUTH_PHONE},
+        }
+
+    def post(self, url, **kwargs):
+        self.calls.append(url)
+        self.payloads.append((url, kwargs.get("json") or {}))
+        if url.endswith("/auth/v1/otp"):
+            if self.otp_exception is not None:
+                raise self.otp_exception
+            return _JsonResponse(self.otp_status, {"message_id": "msg-1"})
+        if url.endswith("/auth/v1/verify"):
+            if self.verify_exception is not None:
+                raise self.verify_exception
+            return _JsonResponse(self.verify_status, self.verify_payload, json_error=self.verify_json_error)
+        if self.research_status != 200:
+            return _JsonResponse(self.research_status, {"error": "unauthorized"})
+        return _StreamResponse(_AUTH_REPORT_LINES)
+
+    def count(self, suffix: str) -> int:
+        return sum(1 for url in self.calls if url.endswith(suffix))
+
+    def body_for(self, suffix: str) -> dict:
+        return next(body for url, body in self.payloads if url.endswith(suffix))
+
+
+def _enable_auth(monkeypatch) -> None:
+    for key, value in _AUTH_ENV.items():
+        monkeypatch.setenv(key, value)
+
+
+def _login_panel_open(at) -> bool:
+    """登录卡片是否已渲染：以「获取验证码 / 重新获取(ns)」按钮为标志。"""
+    return any(label.startswith(("获取验证码", "重新获取")) for label in (item.label for item in at.button))
+
+
+def test_streamlit_should_block_generate_when_logged_out(repo_root, monkeypatch) -> None:
+    """C-20：未登录点「生成报告」不得发起研究请求，而是弹出登录卡片。"""
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.text_input[0].set_value("MCP 是什么")
+    at.button(key="FormSubmitter:research_form-生成报告").click().run()
+
+    assert not at.exception
+    assert stub.count("/research") == 0
+    assert _login_panel_open(at)
+    # 被拦截的主题要先记住，登录成功后才有机会回填
+    assert at.session_state["auth_pending_topic"] == "MCP 是什么"
+
+
+def test_streamlit_should_keep_topic_and_close_panel_after_login(repo_root, monkeypatch) -> None:
+    """C-21：手机号登录成功后关闭登录卡片，主题仍留在输入框里。"""
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.text_input[0].set_value("量子计算原理")
+    at.button(key="FormSubmitter:research_form-生成报告").click().run()
+    assert _login_panel_open(at)
+
+    at.text_input(key="auth_phone").set_value(_AUTH_PHONE)
+    at.button(key="auth_send_btn").click().run()
+    at.text_input(key="auth_code").set_value("123456")
+    at.checkbox(key="auth_terms").check().run()
+    at.button(key="auth_login_btn").click().run()
+
+    assert not at.exception
+    assert stub.count("/auth/v1/otp") == 1
+    assert stub.count("/auth/v1/verify") == 1
+    assert at.session_state["auth_user"]["phone_masked"] == "138****0000"
+    assert at.session_state["auth_token"]["access"] == "fake-access-token"
+    assert not _login_panel_open(at)
+    assert at.text_input[0].value == "量子计算原理"
+
+
+def test_streamlit_should_reject_invalid_phone_before_sending_code(repo_root, monkeypatch) -> None:
+    """C-22：手机号格式非法时不得请求发码接口，并给出中文校验提示。"""
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.button(key="login_btn").click().run()
+    at.text_input(key="auth_phone").set_value("12345")
+    at.button(key="auth_send_btn").click().run()
+
+    assert not at.exception
+    assert stub.count("/auth/v1/otp") == 0
+    assert any("请输入 11 位手机号" in item.value for item in at.error)
+
+
+def test_streamlit_should_map_invalid_code_to_chinese_message(repo_root, monkeypatch) -> None:
+    """C-23：验证码错误时要透出中文文案，且仍保持未登录。"""
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    stub.verify_status = 400
+    stub.verify_payload = {"error_code": "otp_expired", "msg": "Token has expired or is invalid"}
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.button(key="login_btn").click().run()
+    at.text_input(key="auth_phone").set_value(_AUTH_PHONE)
+    at.button(key="auth_send_btn").click().run()
+    at.text_input(key="auth_code").set_value("000000")
+    at.checkbox(key="auth_terms").check().run()
+    at.button(key="auth_login_btn").click().run()
+
+    assert not at.exception
+    assert at.session_state["auth_user"] is None
+    assert any("验证码错误或已过期，请重新获取" in item.value for item in at.error)
+    assert _login_panel_open(at)
+
+
+def test_streamlit_should_request_research_when_logged_in(repo_root, monkeypatch) -> None:
+    """C-24：已登录时点生成应直接发起请求，且不出现登录卡片。"""
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.session_state["auth_user"] = {"id": "user-1", "phone_masked": "138****0000", "nickname": "", "provider": "phone"}
+    at.session_state["auth_token"] = {"access": "fake-access-token", "refresh": "", "expires_at": ""}
+    at.run()
+    at.text_input[0].set_value("MCP 是什么")
+    at.button(key="FormSubmitter:research_form-生成报告").click().run()
+
+    assert not at.exception
+    assert not _login_panel_open(at)
+    assert stub.count("/research") == 1
+
+
+def test_streamlit_logout_should_clear_auth_but_keep_reports(repo_root, monkeypatch) -> None:
+    """C-25：退出登录只清 `auth_*`，不得动 `reports` 等既有会话键。"""
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.session_state["auth_user"] = {"id": "user-1", "phone_masked": "138****0000", "nickname": "", "provider": "phone"}
+    at.session_state["auth_token"] = {"access": "fake-access-token", "refresh": "", "expires_at": ""}
+    at.run()
+    at.button(key="logout_btn").click().run()
+
+    assert not at.exception
+    assert at.session_state["auth_user"] is None
+    assert at.session_state["auth_token"] is None
+    assert len(at.session_state["reports"]) == 1
+    assert at.session_state["current_report_id"] == 1
+
+
+def test_streamlit_should_notice_expired_session_on_401(repo_root, monkeypatch) -> None:
+    """C-26：后端返回 401 时提示「登录已过期，请重新登录」并重新弹出登录卡片。"""
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    stub.research_status = 401
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.session_state["auth_user"] = {"id": "user-1", "phone_masked": "138****0000", "nickname": "", "provider": "phone"}
+    at.session_state["auth_token"] = {"access": "expired-token", "refresh": "", "expires_at": ""}
+    at.run()
+    at.text_input[0].set_value("MCP 是什么")
+    at.button(key="FormSubmitter:research_form-生成报告").click().run()
+
+    assert not at.exception
+    assert at.session_state["auth_user"] is None
+    assert any("登录已过期，请重新登录" in item.value for item in at.error)
+    assert _login_panel_open(at)
+
+
+def test_streamlit_should_degrade_when_auth_not_configured(repo_root, monkeypatch) -> None:
+    """C-27：未配置认证时无登录入口，生成行为与改造前完全一致。
+
+    认证变量由 `tests/conftest.py` 统一置空（开发者本机 `.env` 里的真实 Supabase 配置
+    会被 `load_dotenv()` 每轮灌回，只 delenv 无法隔离），故此处不再单独处理环境。
+    """
+    import requests
+
+    stub = _AuthStub()
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    labels = {item.label for item in at.button}
+    assert "登录" not in labels
+    assert not _login_panel_open(at)
+
+    at.text_input[0].set_value("MCP 是什么")
+    at.button(key="FormSubmitter:research_form-生成报告").click().run()
+
+    assert not at.exception
+    assert stub.count("/research") == 1
+
+
+def _login(at, *, phone: str = _AUTH_PHONE, code: str = "123456", agreed: bool = True) -> None:
+    """登录卡片已打开时走完一次手机号登录（发码 + 校验）。"""
+    at.text_input(key="auth_phone").set_value(phone)
+    at.button(key="auth_send_btn").click().run()
+    at.text_input(key="auth_code").set_value(code)
+    if agreed:
+        at.checkbox(key="auth_terms").check().run()
+    at.button(key="auth_login_btn").click().run()
+
+
+def test_streamlit_should_apply_configured_session_ttl(repo_root, monkeypatch) -> None:
+    """C-28：本地会话有效期取 `AUTH_SESSION_TTL_MIN`（45 分钟 → 约 2700 秒）。"""
+    import time
+
+    import requests
+
+    _enable_auth(monkeypatch)
+    monkeypatch.setenv("AUTH_SESSION_TTL_MIN", "45")
+    stub = _AuthStub()
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.button(key="login_btn").click().run()
+    _login(at)
+
+    remaining = at.session_state["auth_token"]["expires_at"] - time.time()
+    assert 44 * 60 <= remaining <= 46 * 60
+
+
+def test_streamlit_should_fall_back_to_default_ttl(repo_root, monkeypatch) -> None:
+    """C-29：`AUTH_SESSION_TTL_MIN` 非法时不报错，回退默认 120 分钟。"""
+    import time
+
+    import requests
+
+    _enable_auth(monkeypatch)
+    monkeypatch.setenv("AUTH_SESSION_TTL_MIN", "半小时")
+    stub = _AuthStub()
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.button(key="login_btn").click().run()
+    _login(at)
+
+    remaining = at.session_state["auth_token"]["expires_at"] - time.time()
+    assert 119 * 60 <= remaining <= 121 * 60
+
+
+def test_streamlit_should_map_rate_limited_send(repo_root, monkeypatch) -> None:
+    """C-30：发码被限流（429）要透出中文文案，且不得进入倒计时伪造「已发送」。"""
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    stub.otp_status = 429
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.button(key="login_btn").click().run()
+    at.text_input(key="auth_phone").set_value(_AUTH_PHONE)
+    at.button(key="auth_send_btn").click().run()
+
+    assert any("操作过于频繁，请 1 分钟后再试" in item.value for item in at.error)
+    assert at.session_state["auth_code_sent_at"] == 0
+
+
+def test_streamlit_should_map_send_service_error(repo_root, monkeypatch) -> None:
+    """C-31：发码接口 5xx 时提示服务不可用。"""
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    stub.otp_status = 503
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.button(key="login_btn").click().run()
+    at.text_input(key="auth_phone").set_value(_AUTH_PHONE)
+    at.button(key="auth_send_btn").click().run()
+
+    assert any("登录服务暂时不可用，请稍后重试" in item.value for item in at.error)
+
+
+def test_streamlit_should_map_send_network_failure(repo_root, monkeypatch) -> None:
+    """C-32：发码请求网络异常时提示网络问题（不得把异常原文抛到页面）。"""
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    stub.otp_exception = requests.ConnectionError("connection refused by stub")
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.button(key="login_btn").click().run()
+    at.text_input(key="auth_phone").set_value(_AUTH_PHONE)
+    at.button(key="auth_send_btn").click().run()
+
+    assert not at.exception
+    assert any("网络异常，请检查连接后重试" in item.value for item in at.error)
+
+
+def test_streamlit_should_require_valid_phone_on_login(repo_root, monkeypatch) -> None:
+    """C-33：手机号为空时点「登录」只做本地校验，不请求校验接口。"""
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.button(key="login_btn").click().run()
+    at.checkbox(key="auth_terms").check().run()
+    at.button(key="auth_login_btn").click().run()
+
+    assert any("请输入 11 位手机号" in item.value for item in at.error)
+    assert stub.count("/auth/v1/verify") == 0
+
+
+def test_streamlit_should_require_six_digit_code(repo_root, monkeypatch) -> None:
+    """C-34：验证码位数不对时不得请求校验接口。"""
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.button(key="login_btn").click().run()
+    at.text_input(key="auth_phone").set_value(_AUTH_PHONE)
+    at.text_input(key="auth_code").set_value("12")
+    at.checkbox(key="auth_terms").check().run()
+    at.button(key="auth_login_btn").click().run()
+
+    assert any("请输入 6 位验证码" in item.value for item in at.error)
+    assert stub.count("/auth/v1/verify") == 0
+
+
+def test_streamlit_should_require_terms_agreement(repo_root, monkeypatch) -> None:
+    """C-35：未勾选协议时不得登录，也不得请求校验接口。"""
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.button(key="login_btn").click().run()
+    at.text_input(key="auth_phone").set_value(_AUTH_PHONE)
+    at.text_input(key="auth_code").set_value("123456")
+    at.button(key="auth_login_btn").click().run()
+
+    assert any("请先阅读并同意用户协议与隐私政策" in item.value for item in at.error)
+    assert stub.count("/auth/v1/verify") == 0
+
+
+def test_streamlit_should_map_verify_service_error(repo_root, monkeypatch) -> None:
+    """C-36：校验接口 5xx 时提示服务不可用，且保持未登录。"""
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    stub.verify_status = 502
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.button(key="login_btn").click().run()
+    _login(at)
+
+    assert at.session_state["auth_user"] is None
+    assert any("登录服务暂时不可用，请稍后重试" in item.value for item in at.error)
+
+
+def test_streamlit_should_map_unparsable_verify_payload(repo_root, monkeypatch) -> None:
+    """C-37：校验返回 200 但响应体不是 JSON 时，按服务不可用处理，不得崩溃。"""
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    stub.verify_json_error = True
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.button(key="login_btn").click().run()
+    _login(at)
+
+    assert not at.exception
+    assert at.session_state["auth_user"] is None
+    assert any("登录服务暂时不可用，请稍后重试" in item.value for item in at.error)
+
+
+def test_streamlit_should_mask_nonstandard_phone_from_provider(repo_root, monkeypatch) -> None:
+    """C-38：认证服务返回**非中国大陆**号码时脱敏降级为占位符，绝不回显原值。
+
+    2027-01-01 真实链路修正：原用例用 `+8613800000000` 断言 `***`，但 Supabase 真实返回的
+    就是 `+86` 前缀号码，该断言把「正常号码」误判为异常。现改为 +1 号码验证降级，
+    `+86` 前缀的正向脱敏由 C-44 覆盖。
+    """
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    stub.verify_payload = {
+        "access_token": "fake-access-token",
+        "refresh_token": "fake-refresh-token",
+        "user": {"id": "user-1", "phone": "+12025550123"},
+    }
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.button(key="login_btn").click().run()
+    _login(at)
+
+    assert at.session_state["auth_user"]["phone_masked"] == "***"
+    rendered = "\n".join(item.value for item in at.caption) + "\n".join(item.value for item in at.markdown)
+    assert "12025550123" not in rendered
+
+
+def test_streamlit_should_require_login_again_after_local_session_expiry(repo_root, monkeypatch) -> None:
+    """C-39：本地会话到期（方案 A 无 cookie）后必须回到未登录，生成入口重新被拦截。"""
+    import time
+
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.session_state["auth_user"] = {"id": "user-1", "phone_masked": "138****0000", "nickname": "", "provider": "phone"}
+    at.session_state["auth_token"] = {"access": "stale", "refresh": "", "expires_at": time.time() - 1}
+    at.run()
+    at.text_input[0].set_value("MCP 是什么")
+    at.button(key="FormSubmitter:research_form-生成报告").click().run()
+
+    assert not at.exception
+    assert at.session_state["auth_user"] is None
+    assert stub.count("/research") == 0
+    assert _login_panel_open(at)
+
+
+def test_streamlit_should_map_verify_network_failure(repo_root, monkeypatch) -> None:
+    """C-40：校验验证码时网络异常要提示网络问题，且不得建立会话。"""
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    stub.verify_exception = requests.Timeout("read timeout by stub")
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.button(key="login_btn").click().run()
+    _login(at)
+
+    assert not at.exception
+    assert at.session_state["auth_user"] is None
+    assert any("网络异常，请检查连接后重试" in item.value for item in at.error)
+
+
+def test_streamlit_should_map_verify_risk_control(repo_root, monkeypatch) -> None:
+    """C-41：校验接口返回 429 等风控类状态时提示「暂时无法登录」。"""
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    stub.verify_status = 429
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.button(key="login_btn").click().run()
+    _login(at)
+
+    assert at.session_state["auth_user"] is None
+    assert any("该手机号暂时无法登录，请联系管理员" in item.value for item in at.error)
+
+
+def test_streamlit_should_send_e164_phone_to_provider(repo_root, monkeypatch) -> None:
+    """C-42（2027-01-01 文档核对回归）：Supabase 要求 E.164 号码，请求体不得夹带未文档化字段。
+
+    依据 https://supabase.com/docs/guides/auth/phone-login：
+        - `POST /auth/v1/otp`  body 只有 `{"phone": "+8613800000000"}`（无 `create_user`）；
+        - `POST /auth/v1/verify` body 为 `{"type": "sms", "phone": "...", "token": "..."}`。
+    """
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.button(key="login_btn").click().run()
+    _login(at)
+
+    otp_body = stub.body_for("/auth/v1/otp")
+    assert otp_body == {"phone": "+8613800000000"}
+    verify_body = stub.body_for("/auth/v1/verify")
+    assert verify_body == {"phone": "+8613800000000", "token": "123456", "type": "sms"}
+
+
+def test_streamlit_should_login_when_verify_returns_tokens_only(repo_root, monkeypatch) -> None:
+    """C-43：官方 verify 响应只有 token 字段（无 user），登录仍须成功并用本地号码脱敏。"""
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    stub.verify_payload = {
+        "access_token": "fake-access-token",
+        "token_type": "bearer",
+        "expires_in": 3600,
+        "refresh_token": "fake-refresh-token",
+    }
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.button(key="login_btn").click().run()
+    _login(at)
+
+    assert not at.exception
+    assert at.session_state["auth_user"]["phone_masked"] == "138****0000"
+    assert at.session_state["auth_user"]["id"] == ""
+    assert at.session_state["auth_token"]["access"] == "fake-access-token"
+    assert not _login_panel_open(at)
+
+
+def test_streamlit_should_mask_e164_phone_from_provider(repo_root, monkeypatch) -> None:
+    """C-44（2027-01-01 真实链路缺陷回归）：认证服务返回 E.164 号码时仍要正确脱敏。
+
+    真实 Supabase `verify` 返回的 `user.phone` 是 `+8618588272091`（13 位数字），
+    旧实现只按「数字长度 == 11」判断，导致正常登录后侧栏显示 `***`，
+    用户看不到自己的号码。期望：去掉 +86 前缀后按 CN 手机号脱敏。
+    """
+    import requests
+
+    _enable_auth(monkeypatch)
+    stub = _AuthStub()
+    stub.verify_payload = {
+        "access_token": "fake-access-token",
+        "refresh_token": "fake-refresh-token",
+        "user": {"id": "user-1", "phone": "+8618588272091"},
+    }
+    monkeypatch.setattr(requests, "post", stub.post)
+
+    at = _new_report_app(repo_root)
+    at.button(key="login_btn").click().run()
+    _login(at)
+
+    assert at.session_state["auth_user"]["phone_masked"] == "185****2091"
+    rendered = "\n".join(item.value for item in at.caption)
+    assert "185****2091" in rendered
+    assert "18588272091" not in rendered

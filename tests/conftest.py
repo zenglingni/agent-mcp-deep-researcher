@@ -36,6 +36,17 @@ for _key, _value in _FAKE_ENV.items():
     os.environ[_key] = _value
 
 # --------------------------------------------------------------------------
+# 1.1) 认证配置与开发者本机 .env 解耦（变更 20270101-ui-zh-cn-auth）
+#
+# 本机 `.env` 可能已配置真实 Supabase（AUTH_ISSUER/AUTH_APP_ID），而
+# `streamlit_app.py` 每次脚本运行都会 `load_dotenv()`：仅 delenv 会被立刻灌回，
+# 导致 C-27「未配置认证时降级」等用例随开发机环境时红时绿。
+# 故统一置为空串（`configured()` 会 strip 后判空），个别用例再用 monkeypatch 显式开启。
+# --------------------------------------------------------------------------
+for _key in ("AUTH_ISSUER", "AUTH_APP_ID", "AUTH_SESSION_TTL_MIN"):
+    os.environ[_key] = ""
+
+# --------------------------------------------------------------------------
 # 2) 关闭 vendored browser_use 的匿名遥测，避免测试触发外部上报
 # --------------------------------------------------------------------------
 os.environ["ANONYMIZED_TELEMETRY"] = "False"
