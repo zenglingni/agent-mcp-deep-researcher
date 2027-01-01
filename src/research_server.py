@@ -1,7 +1,9 @@
 # research_server.py
 import asyncio
+import functools
 import importlib
 import json
+import logging
 import os
 from datetime import datetime
 from typing import Optional
@@ -17,6 +19,9 @@ from pydantic import BaseModel
 from read_link import read_link
 from search_api import search_by_tavily
 from translate_api import translate_text
+
+# 本模块日志器。库模块只取 logger、不做 basicConfig —— 否则会篡夺宿主的日志配置
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -119,8 +124,7 @@ async def web_search(query: str, num_results: int = 5) -> str:
     Returns:
         A string containing the search results
     """
-    print(f"Using `web_search` tool Searching for '{query}'...")
-
+    logger.info("web_search 调用：query=%r，num_results=%s", query, num_results)
     # 惰性取类：只有真正走浏览器检索这条兜底路径时，才付 browser_use 的导入代价
     agent = _lazy_attr("Agent")(
         task=(
@@ -136,7 +140,7 @@ async def web_search(query: str, num_results: int = 5) -> str:
         # browser_session=browser_session,
     )
 
-    print(agent)
+    logger.debug("web_search 的 browser agent 对象：%r", agent)
 
     # Run the agent（max_steps 由 10 降到 6：减少单次检索耗时，见 20261231-faster-research）
     result = await agent.run(max_steps=6)
@@ -145,7 +149,8 @@ async def web_search(query: str, num_results: int = 5) -> str:
     if hasattr(result, "final_result"):
         result = result.final_result()
 
-    print(f"Search results for '{query}': \n\n{result}\n\n")
+    # 完整检索正文只进 DEBUG：默认 INFO 下既不泄露内容，也不做无谓的全量字符串拼接
+    logger.debug("web_search 返回正文（%d 字符）：%s", len(str(result)), result)
 
     try:
         # Parse the JSON result
@@ -186,7 +191,7 @@ async def browse_url(url: str) -> str:
         A string containing the extracted content
     """
 
-    print(f"Using `browse_url` tool Browsing URL: {url}")
+    logger.info("browse_url 调用：url=%s", url)
 
     agent = _lazy_attr("Agent")(
         task=f"Visit the URL '{url}'. Extract all relevant content including title, main text, and any important data. Format the content in a readable way.",
@@ -194,7 +199,7 @@ async def browse_url(url: str) -> str:
         # browser_session=browser_session,
     )
 
-    print(agent)
+    logger.debug("browse_url 的 browser agent 对象：%r", agent)
 
     # Run the agent
     result = await agent.run(max_steps=10)
@@ -203,7 +208,7 @@ async def browse_url(url: str) -> str:
     if hasattr(result, "final_result"):
         result = result.final_result()
 
-    print(f"Content extracted from URL '{url}': \n\n{result}\n\n")
+    logger.debug("browse_url 抽取正文（%d 字符）：%s", len(str(result)), result)
 
     return result
 
@@ -246,9 +251,9 @@ def get_articles_content(query: str, max_results: int) -> list[Article]:
 )
 async def get_articles(query: str, max_results: int) -> str:
     """Get `max_results` articles for a given search query on Arxiv."""
-    print(f"Using `search_arxiv` tool Searching for '{query}'...")
+    logger.info("search_arxiv 调用：query=%r，max_results=%s", query, max_results)
     articles = get_articles_content(query, max_results)
-    print(f"Found {len(articles)} articles.")
+    logger.info("search_arxiv 命中 %d 篇文章", len(articles))
     return '\n\n-------\n\n'.join(map(str, articles)).strip()
 
 
@@ -260,8 +265,43 @@ def get_article_content_str(article_url: str):
     return research
 
 
+class _CharCountEncoder:
+    """离线降级用的近似 encoder：1 字符 = 1 token。
+
+    只需满足 length_function 对 `len()` 的要求，因此返回 range 而非真实 token 列表，
+    避免为一篇长文真的构造出等长整数列表（内存与 GC 开销都是白白浪费）。
+    """
+
+    def encode(self, text: str) -> range:
+        return range(len(text))
+
+
+@functools.lru_cache(maxsize=1)
+def _get_encoder():
+    """取 gpt-4 的 tokenizer；不可用时降级为按字符计量的近似实现。
+
+    为什么必须缓存（两个作用，缺一不可）：
+    1. 原实现每次调用 `first_lines` 都执行 `encoding_for_model`，重复做模型名 → BPE 的解析；
+    2. **失败结果同样被缓存** —— 离线环境下 tiktoken 首次取 BPE 会联网下载
+       `cl100k_base.tiktoken`，实测抛 ConnectTimeout（>60s）。若不缓存失败，
+       每次调用都要再卡一次超时，`get_article_preview` 工具实质上不可用。
+
+    降级语义（2027-01-01 确认）：`chunk_size` 由 token 数退化为字符数，预览会比
+    token 语义下更短，但保证工具仍可用；降级时打一条 WARNING 使其可观测。
+    """
+    try:
+        return tiktoken.encoding_for_model("gpt-4")
+    except Exception as exc:  # 网络不可达、证书错误、本地缓存文件损坏等
+        logger.warning(
+            "tiktoken 编码器不可用（%s: %s），已降级为按字符计量；chunk_size 语义由 token 变为字符",
+            type(exc).__name__,
+            exc,
+        )
+        return _CharCountEncoder()
+
+
 def first_lines(text: str, chunk_size: int = 1000) -> str:
-    encoder = tiktoken.encoding_for_model('gpt-4')
+    encoder = _get_encoder()
     text_splitter = RecursiveCharacterTextSplitter(
         chunk_size=chunk_size,
         chunk_overlap=0,
@@ -279,7 +319,8 @@ async def get_article_content(article_url: str) -> str:
     """Get article content extracted from OCR given its pdf url link `article_url`."""
     articlecontent = get_article_content_str(article_url)
 
-    print(articlecontent)
+    # 论文全文同理：只进 DEBUG，避免把整篇 OCR 结果写进日志
+    logger.debug("extract_article_content 正文（%d 字符）：%s", len(articlecontent), articlecontent)
 
     return articlecontent.strip()
 
@@ -322,4 +363,10 @@ async def translator(text: str, lang='zh') -> str:
 
 
 if __name__ == "__main__":
+    # 只在进程入口配置日志：库模块内 basicConfig 会篡夺宿主的日志配置。
+    # LOG_LEVEL 非法时回落 INFO，不让一个拼写错误把服务搞得起不来。
+    logging.basicConfig(
+        level=getattr(logging, os.environ.get("LOG_LEVEL", "INFO").upper(), logging.INFO),
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
     asyncio.run(mcp.run_sse_async())

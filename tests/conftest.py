@@ -65,6 +65,22 @@ def mcp_tool_table() -> dict:
 
 
 @pytest.fixture(autouse=True)
+def _reset_encoder_cache() -> None:
+    """每个用例前后清空 `research_server._get_encoder` 的 lru_cache。
+
+    为什么需要：该缓存是为"离线时不重复卡网络超时"而加的，会连**失败结果**一起缓存。
+    而多个用例通过 monkeypatch 替换 `tiktoken.encoding_for_model` 注入替身 encoder，
+    若不清缓存，第一个用例缓存下来的 encoder 会泄漏给后续用例，
+    断言结果就会与执行顺序耦合（单独跑绿、全量跑红）。
+    """
+    import research_server
+
+    research_server._get_encoder.cache_clear()
+    yield
+    research_server._get_encoder.cache_clear()
+
+
+@pytest.fixture(autouse=True)
 def _guard_real_network(monkeypatch) -> None:
     """兜底护栏：默认集合里任何真实 socket 连接都直接判失败。
 
