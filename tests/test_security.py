@@ -38,6 +38,7 @@ def _payload(*vulns):
 
 
 def test_no_vulnerabilities_passes():
+    """无漏洞时 allowed 与 blocked 都为空，门禁放行。"""
     payload = _payload()
     allowed, blocked = gate.evaluate(payload, gate.load_allowlist())
     assert allowed == []
@@ -46,6 +47,7 @@ def test_no_vulnerabilities_passes():
 
 def test_allowlisted_vulnerability_passes():
     # 真实 allowlist 中已登记的基线漏洞
+    """已登记理由的漏洞放行，但仍保留在 allowed 里供审计追溯。"""
     payload = _payload(("pillow", "13.0.0", "CVE-2026-137940", []))
     allowed, blocked = gate.evaluate(payload, gate.load_allowlist())
     assert [v["id"] for v in allowed] == ["CVE-2026-137940"]
@@ -53,6 +55,7 @@ def test_allowlisted_vulnerability_passes():
 
 
 def test_unknown_vulnerability_is_blocked():
+    """未登记的漏洞必须阻断，防止 allowlist 退化成万能放行。"""
     payload = _payload(("requests", "2.0.0", "CVE-0000-00000", ["2.31.0"]))
     allowed, blocked = gate.evaluate(payload, gate.load_allowlist())
     assert allowed == []
@@ -61,6 +64,7 @@ def test_unknown_vulnerability_is_blocked():
 
 
 def test_allowlist_line_without_reason_is_not_honoured(tmp_path):
+    """allowlist 行必须写理由：只有 CVE 号的行视为无效登记，不允许无理由豁免。"""
     allowlist = tmp_path / "allowlist.txt"
     allowlist.write_text("CVE-0000-00001\n# 仅有注释\nCVE-0000-00002  # 有理由\n", encoding="utf-8")
     loaded = gate.load_allowlist(allowlist)
@@ -69,6 +73,7 @@ def test_allowlist_line_without_reason_is_not_honoured(tmp_path):
 
 
 def test_missing_allowlist_blocks_everything(tmp_path):
+    """allowlist 文件缺失时按空表处理，所有漏洞一律阻断——缺失不等于全放行。"""
     loaded = gate.load_allowlist(tmp_path / "not-exists.txt")
     assert loaded == {}
     payload = _payload(("pillow", "13.0.0", "CVE-2026-137940", []))
@@ -77,6 +82,7 @@ def test_missing_allowlist_blocks_everything(tmp_path):
 
 
 def test_main_exit_codes(tmp_path, capsys):
+    """命令行入口退出码契约：通过 0、阻断 1，供 CI 直接判读。"""
     allowlist = tmp_path / "allowlist.txt"
     allowlist.write_text("CVE-2026-137940  # 已登记\n", encoding="utf-8")
 
@@ -223,15 +229,18 @@ def _coverage_report(
 
 
 def test_coverage_gate_passes_when_all_modules_reach_threshold():
+    """核心模块行/分支均达标时不产生任何失败项。"""
     assert cov_gate.evaluate(_coverage_report(), cov_gate.THRESHOLDS) == []
 
 
 def test_coverage_gate_blocks_when_core_line_below_threshold():
+    """行覆盖低于阈值必须阻断，且失败信息要指名模块与指标，便于定位。"""
     failures = cov_gate.evaluate(_coverage_report(client_line=94.9), cov_gate.THRESHOLDS)
     assert any("src/client_server.py" in item and "行覆盖" in item for item in failures)
 
 
 def test_coverage_gate_blocks_when_branch_below_threshold():
+    """分支覆盖低于阈值同样阻断：只看行覆盖会漏掉未走过的分支。"""
     failures = cov_gate.evaluate(_coverage_report(research_branch=84.9), cov_gate.THRESHOLDS)
     assert any("src/research_server.py" in item and "分支覆盖" in item for item in failures)
 
@@ -247,6 +256,7 @@ def test_coverage_gate_blocks_when_module_missing_from_report():
 
 
 def test_coverage_gate_main_exit_codes(tmp_path, capsys):
+    """覆盖率门禁入口退出码契约：达标返回 0 并打印 [OK]，供 CI 判读。"""
     ok_file = tmp_path / "ok.json"
     ok_file.write_text(json.dumps(_coverage_report()), encoding="utf-8")
     assert cov_gate.main(["gate", str(ok_file)]) == 0

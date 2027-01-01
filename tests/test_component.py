@@ -77,6 +77,7 @@ def test_should_skip_empty_chunks_when_model_returns_blank_pieces(monkeypatch) -
 
 
 def test_empty_tool_output_does_not_crash(monkeypatch) -> None:
+    """agent 未返回任何工具消息时仍要出完整报告与空来源列表，不能因 join 空序列崩溃。"""
     body, meta = _split_meta(_post(monkeypatch, _Agent([])))
 
     assert meta["report_complete"] is True
@@ -503,6 +504,7 @@ def test_search_arxiv_should_filter_results_without_pdf(monkeypatch) -> None:
 
 
 def test_search_arxiv_should_join_multiple_articles(monkeypatch) -> None:
+    """多篇论文按固定分隔符拼进同一字符串返回，保证模型能一次读全。"""
     import research_server
 
     _FakeArxivClient.results_data = [_FakeArxivResult(True, 1), _FakeArxivResult(True, 2)]

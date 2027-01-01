@@ -38,6 +38,7 @@ pytestmark = pytest.mark.contract
 
 
 def test_success_path_contract(monkeypatch) -> None:
+    """成功帧的对外形状：report_complete 为 True、无 error 字段、来源按归一化规则去重。"""
     tool_output = '[{"url": "https://Example.com/a/?q=1"}, {"url": "https://example.com/a"}]'
     body, meta = _split_meta(_post(monkeypatch, _Agent([_Msg(tool_output, "tool")])))
 
@@ -48,6 +49,7 @@ def test_success_path_contract(monkeypatch) -> None:
 
 
 def test_error_branch_keeps_marker_and_flags_incomplete(monkeypatch) -> None:
+    """异常分支也必须发分界符并把 report_complete 置 False，否则客户端无法识别失败。"""
     _body, meta = _split_meta(_post(monkeypatch, _Agent(exc=RuntimeError("boom"))))
 
     assert meta["report_complete"] is False

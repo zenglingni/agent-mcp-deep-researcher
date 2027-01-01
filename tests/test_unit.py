@@ -47,21 +47,25 @@ def _urls(text: str) -> list[str]:
 
 
 def test_empty_and_whitespace_input() -> None:
+    """空串、纯空白与 None 都必须返回空列表，不允许抛异常（sources 为空是合法输入）。"""
     assert extract_sources("") == []
     assert extract_sources("   \n\t  ") == []
     assert extract_sources(None) == []  # type: ignore[arg-type]
 
 
 def test_text_without_url() -> None:
+    """没有任何 URL 的正文不产生来源，防止把普通文字误判成引用。"""
     assert _urls("这段文本没有任何链接，只有中文和 english。") == []
 
 
 def test_non_http_schemes_are_ignored() -> None:
+    """只认 http/https：ftp、mailto、file 一律不计入来源，避免把非网页协议当成可点击引用。"""
     text = "ftp://files.example.com/a.zip mailto:someone@example.com file:///tmp/x"
     assert _urls(text) == []
 
 
 def test_trailing_punctuation_trimmed() -> None:
+    """URL 尾部粘连的 JSON 引号、Markdown 括号与中文标点必须裁掉，否则来源链接点不开。"""
     text = (
         '"https://example.com/a",'
         "(https://example.com/b)。"
@@ -77,23 +81,28 @@ def test_trailing_punctuation_trimmed() -> None:
 
 
 def test_host_and_scheme_lowercased_path_case_kept() -> None:
+    """归一化只小写 scheme 与 host，路径大小写必须保留——路径在多数站点是大小写敏感的。"""
     assert _urls("HTTPS://Example.COM/Path/To/Page") == ["https://example.com/Path/To/Page"]
 
 
 def test_trailing_slash_and_query_fragment_removed() -> None:
+    """尾随斜杠、查询参数与锚点都从来源里去掉，否则同一页面会被重复计入。"""
     text = "https://example.com/docs/?utm_source=x&page=2#section"
     assert _urls(text) == ["https://example.com/docs"]
 
 
 def test_root_path_trailing_slash_removed() -> None:
+    """根路径的单个斜杠也要去掉：`https://example.com/` 归一化为 `https://example.com`。"""
     assert _urls("https://example.com/") == ["https://example.com"]
 
 
 def test_port_preserved() -> None:
+    """端口属于来源身份的一部分，归一化不得吃掉端口，否则不同服务会被错误合并。"""
     assert _urls("http://127.0.0.1:8089/openapi.json") == ["http://127.0.0.1:8089/openapi.json"]
 
 
 def test_variants_collapse_to_one() -> None:
+    """同一地址的五种写法（大小写、尾斜杠、查询参数、锚点、尾部引号）必须合并成一条。"""
     text = (
         "https://example.com/a "
         "https://Example.com/a/ "
@@ -105,16 +114,19 @@ def test_variants_collapse_to_one() -> None:
 
 
 def test_order_follows_first_occurrence() -> None:
+    """来源顺序按首次出现位置稳定排列，去重不改变顺序。"""
     text = "https://b.example.com/1 https://a.example.com/2 https://b.example.com/1"
     assert _urls(text) == ["https://b.example.com/1", "https://a.example.com/2"]
 
 
 def test_many_duplicates_collapse() -> None:
+    """同一地址重复 100 次只保留一条，锁定去重集合的规模边界。"""
     text = "https://example.com/same " * 100
     assert _urls(text) == ["https://example.com/same"]
 
 
 def test_idempotent_on_repeated_calls() -> None:
+    """同一输入重复调用结果一致：函数无状态，可安全重试。"""
     text = 'https://Example.com/a/?q=1 "https://example.com/b",'
     first = extract_sources(text)
     second = extract_sources(text)
@@ -123,6 +135,7 @@ def test_idempotent_on_repeated_calls() -> None:
 
 
 def test_output_has_only_url_field() -> None:
+    """来源元素只允许有 url 一个字段，业务规则明确不需要 title。"""
     for item in extract_sources("https://example.com/a"):
         assert set(item.keys()) == {"url"}
 
@@ -138,6 +151,7 @@ def test_output_has_only_url_field() -> None:
     ],
 )
 def test_parametrized_trailing_chars(raw: str, expected: list[str]) -> None:
+    """参数化逐一覆盖尾部需裁剪的字符，锁定裁剪字符集的完整范围。"""
     assert _urls(raw) == expected
 
 
@@ -301,6 +315,7 @@ def test_content_to_text_should_join_text_blocks_with_newline() -> None:
 
 
 def test_content_to_text_should_return_empty_for_empty_list() -> None:
+    """空内容块列表返回空串而非抛异常，保证无工具输出时链路仍能走完。"""
     assert client_server._content_to_text([]) == ""
 
 
@@ -327,6 +342,7 @@ class _FakeArxivResult:
 
 
 def test_article_should_pick_pdf_link() -> None:
+    """从 arXiv 返回的混合链接里挑出唯一 PDF 直链，并格式化为 `%Y-%m-%d`。"""
     article = research_server.Article.from_arxiv_result(
         _FakeArxivResult(["http://arxiv.org/abs/1234.5678v1", "http://arxiv.org/pdf/1234.5678v1"])
     )
@@ -335,11 +351,13 @@ def test_article_should_pick_pdf_link() -> None:
 
 
 def test_article_should_set_none_when_no_pdf_link() -> None:
+    """没有 PDF 直链时置 None 交由上层过滤，不允许编造链接。"""
     article = research_server.Article.from_arxiv_result(_FakeArxivResult(["http://arxiv.org/abs/1"]))
     assert article.pdf_link is None
 
 
 def test_article_str_should_show_only_first_three_summary_lines() -> None:
+    """论文渲染只保留摘要前三行，控制多篇串联后占用的上下文。"""
     text = str(research_server.Article.from_arxiv_result(_FakeArxivResult(["http://arxiv.org/pdf/1"])))
     assert "Title: 论文标题" in text
     assert "PDF Url: http://arxiv.org/pdf/1" in text
@@ -360,6 +378,7 @@ class _FakeEncoder:
 
 
 def test_first_lines_should_return_first_chunk(monkeypatch) -> None:
+    """预览只返回第一个切片，且 chunk_size 按 token 计量（用替身 encoder 锁定语义）。"""
     monkeypatch.setattr(research_server.tiktoken, "encoding_for_model", lambda _name: _FakeEncoder())
     text = "A" * 50 + "B" * 50
 
@@ -371,6 +390,7 @@ def test_first_lines_should_return_first_chunk(monkeypatch) -> None:
 
 
 def test_first_lines_should_keep_whole_text_when_chunk_is_large(monkeypatch) -> None:
+    """chunk 大于全文时原样返回，切分不得丢失任何字符。"""
     monkeypatch.setattr(research_server.tiktoken, "encoding_for_model", lambda _name: _FakeEncoder())
     assert research_server.first_lines("短文本", chunk_size=1000) == "短文本"
 
@@ -397,6 +417,7 @@ class _FakeResponse:
 
 
 def test_read_link_should_extract_visible_text_and_drop_script_style(monkeypatch) -> None:
+    """只取可见正文：script、style、head 内的内容必须被丢弃。"""
     html = (
         "<html><head><title>T</title></head><body>"
         "<script>var a=1;</script><style>.x{color:red}</style>"
@@ -414,6 +435,7 @@ def test_read_link_should_extract_visible_text_and_drop_script_style(monkeypatch
 
 
 def test_read_link_should_truncate_to_ten_thousand_chars(monkeypatch) -> None:
+    """返回长度硬上限 10000 字符，防止整页正文灌爆模型上下文。"""
     html = "<p>" + ("长" * 20000) + "</p>"
     monkeypatch.setattr(urllib.request, "urlopen", lambda _url: _FakeResponse(html))
 
@@ -434,6 +456,7 @@ def test_read_link_should_drop_whitespace_only_data(monkeypatch) -> None:
 
 
 def test_read_link_should_report_url_error(monkeypatch) -> None:
+    """网络层失败返回 `Error reading URL:` 前缀文本而不抛异常，避免单个链接失败中断整轮采集。"""
     def _raise(_url):
         raise urllib.error.URLError("dns fail")
 
@@ -443,6 +466,7 @@ def test_read_link_should_report_url_error(monkeypatch) -> None:
 
 
 def test_read_link_should_report_unexpected_error(monkeypatch) -> None:
+    """非网络异常同样兜底为 `Unexpected error:` 文本，不向上抛。"""
     def _raise(_url):
         raise ValueError("boom")
 
@@ -457,6 +481,7 @@ def test_read_link_should_report_unexpected_error(monkeypatch) -> None:
 
 
 def test_search_by_tavily_should_build_request_and_return_raw_text(monkeypatch) -> None:
+    """Tavily 请求必须带 Bearer 鉴权头，且响应文本原样返回（不解析、不吞错误）。"""
     captured: dict = {}
 
     class _Resp:
@@ -484,6 +509,7 @@ def test_search_by_tavily_should_build_request_and_return_raw_text(monkeypatch) 
 
 
 def test_translate_text_should_send_target_language_and_strip(monkeypatch) -> None:
+    """目标语言必须拼进提示词，返回值要去掉模型偶发的前后空白。"""
     captured: dict = {}
 
     class _Resp:
@@ -507,6 +533,7 @@ def test_translate_text_should_send_target_language_and_strip(monkeypatch) -> No
 
 
 def test_search_by_serpapi_should_pass_params_and_dump_data(monkeypatch) -> None:
+    """SerpApi 参数原样透传，结果序列化成 JSON 字符串返回。"""
     captured: dict = {}
 
     class _Result:
