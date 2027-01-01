@@ -310,12 +310,31 @@ refresh 也失败 → 清理会话 → 「登录已过期，请重新登录」�
 
 ---
 
-## 11. 未验证与假设声明
-
-| 类型 | 内容 |
+## 11. 未验证与假设声明| 类型 | 内容 |
 | --- | --- |
 | 【推测】 | JWT 本地验签延迟 <5ms（未在目标机型压测）；如不达标需回退 ADR-004 |
 | 【推测】 | Streamlit 轮询在 15 分钟长报告生成期间不阻塞主线程（需在 P2 实测） |
 | 【待确认】 | IdP 是否支持「扫码 state 轮询」形态（Logto/Supabase 原生支持程度不同，可能需自建轮询端点） |
 | 【待确认】 | 生产部署形态（compose / 云主机 / K8s）未知，影响 §5.2 的配额与 JWKS 缓存实现 |
 | 未验证 | 微信扫码全链路、短信实际到达率、IdP 免费额度与 SLA |
+
+---
+
+## 12. 决策记录（2027-01-01 评审）
+
+| # | 决策 | 结论 | 影响 |
+| --- | --- | --- | --- |
+| C-01 | 托管 IdP 选型 | **Supabase Auth** | 接口按其 Auth REST；但**内建 provider 不含微信**（见 N-7），微信通道需另定 |
+| C-02 | 会话保持 | **不授权新增依赖 → 采用方案 A（会话内登录）** | 刷新/重开浏览器即退出登录，UI 需明示；R-03 关闭 |
+| C-03 | 服务端鉴权 | 待定（见 N-8） | 未定前 `/research` 仍可被直连绕过 |
+| C-05 | 微信通道 | **待定**（Supabase 限制，见 N-7） | 扫码页签是否本期上线 |
+| C-06 | 报告跨设备 | 本期不做 | — |
+| C-07 | 配额 | 待定（需给 N 值） | 成本控制 |
+
+### 新增待确认项
+
+| # | 事项 | 现状 | 阻塞 |
+| --- | --- | --- | --- |
+| N-7 | Supabase 内建社交 provider 列表为 Apple/Azure/Bitbucket/Discord/Facebook/Figma/GitHub/GitLab/Google/Kakao/Keycloak/LinkedIn/Notion/Slack/Spotify/Twitter/Twitch/WorkOS/Zoom —— **不含微信**；官方仅提供 Custom OAuth/OIDC 扩展点。微信开放平台扫码无 OIDC discovery、不返回 `id_token`、token 交换需 `appsecret`，能否被 Custom OAuth 适配**未验证** | 【已验证】provider 列表来源：Supabase 官方 Social Login 文档（本次抓取）；【未验证】微信与 Custom OAuth 的兼容性 | 微信扫码页签能否落地 |
+| N-8 | Supabase 手机 OTP 需要项目侧配置 SMS 供应商（Twilio 等），中国大陆号码可达性与费用未确认 | 【待确认】 | 手机号登录能否真实验收 |
+
